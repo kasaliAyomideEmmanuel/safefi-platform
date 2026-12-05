@@ -1,5 +1,43 @@
 import { useState, useEffect, useCallback } from "react";
 
+const BSC_TESTNET = {
+  chainId: "0x61",
+  chainName: "BNB Chain Testnet",
+  nativeCurrency: { name: "tBNB", symbol: "tBNB", decimals: 18 },
+  rpcUrls: ["https://data-seed-prebsc-1-s1.binance.org:8545"],
+  blockExplorerUrls: ["https://testnet.bscscan.com"],
+};
+
+function getInjectedProvider() {
+  if (typeof window === "undefined" || !window.ethereum) return null;
+  const providers = window.ethereum.providers;
+  if (Array.isArray(providers) && providers.length) {
+    return providers.find((provider) => provider.isMetaMask) || providers[0];
+  }
+  return window.ethereum;
+}
+
+async function ensureBscTestnet(provider) {
+  const activeChainId = await provider.request({ method: "eth_chainId" });
+  if (activeChainId === BSC_TESTNET.chainId) return;
+  try {
+    await provider.request({ method: "wallet_switchEthereumChain", params: [{ chainId: BSC_TESTNET.chainId }] });
+  } catch (error) {
+    if (error?.code !== 4902) throw error;
+    await provider.request({ method: "wallet_addEthereumChain", params: [BSC_TESTNET] });
+    await provider.request({ method: "wallet_switchEthereumChain", params: [{ chainId: BSC_TESTNET.chainId }] });
+  }
+  const confirmedChainId = await provider.request({ method: "eth_chainId" });
+  if (confirmedChainId !== BSC_TESTNET.chainId) throw new Error("Please switch your wallet to BNB Chain Testnet.");
+}
+
+function walletErrorMessage(error) {
+  if (error?.code === 4001) return "Wallet connection was cancelled.";
+  if (error?.code === -32002) return "Your wallet is already waiting for approval. Open the wallet extension or app.";
+  if (error?.message) return error.message;
+  return "Wallet connection failed. Try again after opening your wallet.";
+}
+
 // ── Contract ABIs (minimal) ───────────────────────────────
 const CLAIM_ENGINE_ABI = [
   "function submitIncident(address project, uint8 eventType, bytes32 incidentHash, uint256 lossUSD) external",
@@ -252,40 +290,50 @@ export default function SafeFiApp() {
   const [mounted, setMounted] = useState(false);
   const [liveData, setLiveData] = useState(null);
   const [loadingLive, setLoadingLive] = useState(false);
+  const [connectingWallet, setConnectingWallet] = useState(false);
 
   useEffect(()=>{ setTimeout(()=>setMounted(true),100); },[]);
+
+  useEffect(() => {
+    const provider = getInjectedProvider();
+    if (!provider) return undefined;
+    const handleAccountsChanged = (accounts) => setWallet(accounts?.[0] || null);
+    const handleChainChanged = (chainId) => {
+      if (chainId !== BSC_TESTNET.chainId) {
+        setLiveData(null);
+        notify("Switch to BNB Chain Testnet to use SafeFi testnet features.", "#ffd700");
+      }
+    };
+    provider.request({ method: "eth_accounts" }).then(handleAccountsChanged).catch(() => {});
+    provider.on?.("accountsChanged", handleAccountsChanged);
+    provider.on?.("chainChanged", handleChainChanged);
+    return () => {
+      provider.removeListener?.("accountsChanged", handleAccountsChanged);
+      provider.removeListener?.("chainChanged", handleChainChanged);
+    };
+  }, []);
 
   const notify = (msg, color="#00ff88") => setNotification({ msg, color });
 
   // ── Connect wallet ──────────────────────────────────────
   const connectWallet = async () => {
-    if (typeof window.ethereum === "undefined") {
-      notify("MetaMask not detected. Install MetaMask to connect.", "#ffd700"); return;
+    const provider = getInjectedProvider();
+    if (!provider) {
+      notify("No browser wallet found. Install or open MetaMask, then refresh this page.", "#ffd700"); return;
     }
+    if (connectingWallet) return;
+    setConnectingWallet(true);
     try {
-      const accounts = await window.ethereum.request({ method:"eth_requestAccounts" });
-      const chainId = await window.ethereum.request({ method:"eth_chainId" });
-      if (chainId !== "0x61") {
-        try {
-          await window.ethereum.request({
-            method:"wallet_switchEthereumChain",
-            params:[{ chainId:"0x61" }]
-          });
-        } catch {
-          await window.ethereum.request({
-            method:"wallet_addEthereumChain",
-            params:[{ chainId:"0x61", chainName:"BNB Chain Testnet",
-              nativeCurrency:{name:"tBNB",symbol:"tBNB",decimals:18},
-              rpcUrls:["https://data-seed-prebsc-1-s1.binance.org:8545"],
-              blockExplorerUrls:["https://testnet.bscscan.com"] }]
-          });
-        }
-      }
+      const accounts = await provider.request({ method:"eth_requestAccounts" });
+      if (!accounts?.[0]) throw new Error("No wallet account was returned.");
+      await ensureBscTestnet(provider);
       setWallet(accounts[0]);
       notify(`Connected: ${truncate(accounts[0])}`);
       fetchLiveData(accounts[0]);
     } catch(e) {
-      notify("Connection failed", "#ff4444");
+      notify(walletErrorMessage(e), "#ff4444");
+    } finally {
+      setConnectingWallet(false);
     }
   };
 
@@ -382,14 +430,14 @@ export default function SafeFiApp() {
             <PulseDot color="#00ff88" />
             <span style={{ color:"#64748b" }}>BNB Chain</span>
           </div>
-          <button onClick={connectWallet} style={{
+          <button onClick={connectWallet} disabled={connectingWallet} style={{
             background: wallet ? "transparent" : "linear-gradient(135deg,#00d4ff,#00ff88)",
             border: wallet ? "1px solid #00d4ff44" : "none",
             borderRadius:20, padding:"7px 18px",
             color: wallet ? "#00d4ff" : "#070d1a",
-            fontWeight:700, fontSize:13, cursor:"pointer", fontFamily:"inherit"
+            fontWeight:700, fontSize:13, cursor: connectingWallet ? "wait" : "pointer", opacity: connectingWallet ? 0.7 : 1, fontFamily:"inherit"
           }}>
-            {wallet ? truncate(wallet) : "Connect Wallet"}
+            {connectingWallet ? "Connecting..." : wallet ? truncate(wallet) : "Connect Wallet"}
           </button>
         </div>
       </header>
