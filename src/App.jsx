@@ -8,6 +8,45 @@ const BSC_TESTNET = {
   blockExplorerUrls: ["https://testnet.bscscan.com"],
 };
 
+const PUBLIC_TESTNET_RPCS = [
+  "https://bsc-testnet-dataseed.bnbchain.org",
+  "https://bsc-testnet-rpc.publicnode.com",
+];
+
+async function readPublicPoolBalances() {
+  const decode = (result) => {
+    if (!/^0x[0-9a-fA-F]{320}$/.test(result || "")) throw new Error("Invalid pool response");
+    const units = result.slice(2).match(/.{64}/g).map((word) => BigInt(`0x${word}`));
+    if (units.some((value) => value > BigInt(Number.MAX_SAFE_INTEGER))) throw new Error("Pool value exceeds safe display range");
+    const words = units.map((value) => Number(value) / 1e6);
+    return { protection:words[0], operational:words[1], yield:words[2], ecosystem:words[3], recovery:words[4] };
+  };
+  let lastError;
+  for (const rpc of PUBLIC_TESTNET_RPCS) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 8000);
+    try {
+      const response = await fetch(rpc, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ jsonrpc:"2.0", id:1, method:"eth_call", params:[{ to:CONTRACTS.premiumPool, data:"0x52375bb1" }, "latest"] }),
+        signal: controller.signal,
+      });
+      if (!response.ok) throw new Error(`RPC returned HTTP ${response.status}`);
+      const payload = await response.json();
+      if (payload.error) throw new Error(payload.error.message || "RPC error");
+      return decode(payload.result);
+    } catch (error) { lastError = error; }
+    finally { clearTimeout(timeout); }
+  }
+  const provider = getInjectedProvider();
+  if (provider && await provider.request({ method:"eth_chainId" }).catch(() => null) === BSC_TESTNET.chainId) {
+    const result = await provider.request({ method:"eth_call", params:[{ to:CONTRACTS.premiumPool, data:"0x52375bb1" }, "latest"] });
+    return decode(result);
+  }
+  throw lastError || new Error("Pool data is unavailable");
+}
+
 function getInjectedProvider() {
   if (typeof window === "undefined" || !window.ethereum) return null;
   const providers = window.ethereum.providers;
@@ -196,14 +235,14 @@ function CardTitle({ children, sub }) {
   );
 }
 
-function PoolBar({ label, amount, pct, color }) {
+function PoolBar({ label, amount, pct, color, unavailableText="Unavailable" }) {
   const [w, setW] = useState(0);
   useEffect(()=>{ setTimeout(()=>setW(pct),300); },[pct]);
   return (
     <div style={{ marginBottom:18 }}>
       <div style={{ display:"flex", justifyContent:"space-between", marginBottom:6 }}>
         <span style={{ color:"#94a3b8", fontSize:13 }}>{label}</span>
-        <span style={{ color:"#e2e8f0", fontSize:13, fontWeight:600 }}>{amount === null ? "Connect wallet" : `${fmt(amount)} TestUSDC`} <span style={{ color:"#475569", fontSize:11 }}>({pct}%)</span></span>
+        <span style={{ color:"#e2e8f0", fontSize:13, fontWeight:600 }}>{amount === null ? unavailableText : `${fmt(amount)} TestUSDC`} <span style={{ color:"#475569", fontSize:11 }}>({pct}%)</span></span>
       </div>
       <div style={{ height:6, background:"#1e293b", borderRadius:3, overflow:"hidden" }}>
         <div style={{ height:"100%", width:`${w}%`, background:color, borderRadius:3, transition:"width 1.2s cubic-bezier(0.4,0,0.2,1)", boxShadow:`0 0 12px ${color}66` }} />
@@ -293,7 +332,8 @@ export default function SafeFiApp() {
   });
   const [mounted, setMounted] = useState(false);
   const [liveData, setLiveData] = useState(null);
-  const [loadingLive, setLoadingLive] = useState(false);
+  const [loadingLive, setLoadingLive] = useState(true);
+  const [poolError, setPoolError] = useState(false);
   const [connectingWallet, setConnectingWallet] = useState(false);
 
   useEffect(()=>{ setTimeout(()=>setMounted(true),100); },[]);
@@ -304,7 +344,6 @@ export default function SafeFiApp() {
     const handleAccountsChanged = (accounts) => setWallet(accounts?.[0] || null);
     const handleChainChanged = (chainId) => {
       if (chainId !== BSC_TESTNET.chainId) {
-        setLiveData(null);
         notify("Switch to BNB Chain Testnet to use SafeFi testnet features.", "#ffd700");
       }
     };
@@ -340,7 +379,6 @@ export default function SafeFiApp() {
       await ensureBscTestnet(provider);
       setWallet(accounts[0]);
       notify(`Connected: ${truncate(accounts[0])}`);
-      fetchLiveData(accounts[0]);
     } catch(e) {
       notify(walletErrorMessage(e), "#ff4444");
     } finally {
@@ -348,52 +386,27 @@ export default function SafeFiApp() {
     }
   };
 
-  // ── Fetch live contract data ────────────────────────────
-  const fetchLiveData = async (addr) => {
+  // Public protocol balances do not depend on the visitor's wallet.
+  const fetchLiveData = async () => {
     setLoadingLive(true);
     try {
-      const provider = getInjectedProvider();
-      if (!provider) throw new Error("No wallet provider");
-      const call = async (to, sig, decode) => {
-        const data = await provider.request({
-          method:"eth_call",
-          params:[{ to, data: sig }, "latest"]
-        });
-        if (decode === "uint") return parseInt(data, 16);
-        return data;
-      };
-      const protection  = await call(CONTRACTS.premiumPool, "0x"+keccak4("protectionReserve()"), "uint");
-      const operational = await call(CONTRACTS.premiumPool, "0x"+keccak4("operationalPool()"),   "uint");
-      const yieldBal    = await call(CONTRACTS.premiumPool, "0x"+keccak4("yieldVaultBalance()"), "uint");
-      const ecosystem   = await call(CONTRACTS.premiumPool, "0x"+keccak4("ecosystemPool()"),     "uint");
-      const recovery    = await call(CONTRACTS.premiumPool, "0x"+keccak4("recoveryFund()"),      "uint");
-      const sfiBalance  = await call(CONTRACTS.sfi, "0x"+keccak4("totalSupply()"), "uint");
-      setLiveData({ protection, operational, yieldBal, ecosystem, recovery, sfiBalance });
-      notify("Live data loaded from contracts");
+      setLiveData(await readPublicPoolBalances());
+      setPoolError(false);
     } catch(e) {
-      notify("Live data unavailable — connect wallet for real-time data.", "#ffd700");
+      setLiveData(null);
+      setPoolError(true);
     }
     setLoadingLive(false);
   };
 
-  // Simple 4-byte selector (placeholder — real app uses ethers.js)
-  const keccak4 = (sig) => {
-    const sigs = {
-      "protectionReserve()":"c3d0ebee","operationalPool()":"91319872",
-      "yieldVaultBalance()":"c2825fd7","ecosystemPool()":"7cbd26ef",
-      "recoveryFund()":"732da9e1","totalSupply()":"18160ddd",
-      "balanceOf(address)":"70a08231"
-    };
-    return sigs[sig] || "00000000";
-  };
+  useEffect(() => {
+    fetchLiveData();
+    const timer = setInterval(fetchLiveData, 60_000);
+    return () => clearInterval(timer);
+  }, []);
 
-  const pools = liveData ? {
-    protection: liveData.protection/1e6,
-    operational: liveData.operational/1e6,
-    yield: liveData.yieldBal/1e6,
-    ecosystem: liveData.ecosystem/1e6,
-    recovery: liveData.recovery/1e6,
-  } : { protection:null, operational:null, yield:null, ecosystem:null, recovery:null };
+  const pools = liveData || { protection:null, operational:null, yield:null, ecosystem:null, recovery:null };
+  const poolStatus = loadingLive && !liveData ? "Loading…" : "Unavailable";
 
   const tabs = [
     { id:"overview", label:"Overview", icon:"⬡" },
@@ -475,8 +488,8 @@ export default function SafeFiApp() {
 
       {/* ── CONTENT ── */}
       <main className="sf-main" style={{ padding:"28px", position:"relative", zIndex:1, maxWidth:1360, margin:"0 auto" }}>
-        {tab==="overview"  && <OverviewTab pools={pools} wallet={wallet} />}
-        {tab==="pools"     && <PoolsTab pools={pools} />}
+        {tab==="overview"  && <OverviewTab pools={pools} poolStatus={poolStatus} poolError={poolError} loadingLive={loadingLive} refreshPools={fetchLiveData} onPartnerApply={()=>{setTab("partner"); window.scrollTo({top:0,behavior:"smooth"});}} />}
+        {tab==="pools"     && <PoolsTab pools={pools} poolStatus={poolStatus} poolError={poolError} loadingLive={loadingLive} refreshPools={fetchLiveData} />}
         {tab==="claims"    && <ClaimsTab />}
         {tab==="protect"   && <MyProtectionTab wallet={wallet} notify={notify} connectWallet={connectWallet} />}
         {tab==="buy"       && <BuyProtectedTab wallet={wallet} connectWallet={connectWallet} notify={notify} />}
@@ -498,7 +511,7 @@ export default function SafeFiApp() {
 // ═══════════════════════════════════════════════════════════
 // OVERVIEW TAB
 // ═══════════════════════════════════════════════════════════
-function OverviewTab({ pools, wallet }) {
+function OverviewTab({ pools, poolStatus, poolError, loadingLive, refreshPools, onPartnerApply }) {
   const hasLivePools = pools.protection !== null;
   const total = hasLivePools ? Object.values(pools).reduce((a,b)=>a+b,0) : null;
   return (
@@ -511,8 +524,8 @@ function OverviewTab({ pools, wallet }) {
       </div>
 
       <div style={{ display:"grid", gridTemplateColumns:"repeat(auto-fit,minmax(200px,1fr))", gap:16, marginBottom:28 }}>
-        <StatCard label="Pool Total" value={hasLivePools ? total : "Connect wallet"} prefix={hasLivePools ? "$" : ""} accent="#00d4ff" icon="🛡️" sub="Testnet accounting, not insured value" />
-        <StatCard label="Protection Reserve" value={hasLivePools ? pools.protection : "Connect wallet"} prefix={hasLivePools ? "$" : ""} accent="#00ff88" icon="🏦" sub="Testnet accounting" />
+        <StatCard label="Pool Ledger Total" value={hasLivePools ? total : poolStatus} suffix={hasLivePools ? " TestUSDC" : ""} accent="#00d4ff" icon="🛡️" sub="Public BSC Testnet accounting, not insured value" />
+        <StatCard label="Protection Reserve" value={hasLivePools ? pools.protection : poolStatus} suffix={hasLivePools ? " TestUSDC" : ""} accent="#00ff88" icon="🏦" sub="Public testnet ledger balance" />
         <StatCard label="Deployed Contracts" value={19} accent="#00d4ff" icon="⛓️" sub="BSC Testnet" />
         <StatCard label="Source Verified" value={17} accent="#00ff88" icon="✓" sub="BscScan" />
         <StatCard label="Protected Transfer" value="PASS" accent="#00ff88" icon="🛡️" sub="999,000 recipient units" />
@@ -520,14 +533,19 @@ function OverviewTab({ pools, wallet }) {
         <StatCard label="Event Types" value={40} accent="#a855f7" icon="⚡" sub="Eligibility vectors" />
       </div>
 
+      <div style={{ display:"flex", alignItems:"center", gap:12, marginBottom:18, flexWrap:"wrap" }}>
+        <span role="status" style={{ color:poolError ? "#f8d775" : "#64748b", fontSize:12 }}>{poolError ? "Public testnet balances could not be loaded. No wallet is needed to view them." : "Pool balances are read from the public BSC Testnet contract."}</span>
+        <button onClick={refreshPools} disabled={loadingLive} style={{ background:"none", border:0, color:"#00d4ff", fontSize:12, cursor:"pointer" }}>{loadingLive ? "Refreshing…" : "Refresh balances"}</button>
+      </div>
+
       <div className="sf-dual" style={{ display:"grid", gridTemplateColumns:"1.2fr 1fr", gap:20 }}>
         <Card accent="#00d4ff">
-          <CardTitle sub="Configured testnet pool accounting; connect a wallet for balances">Pool Distribution</CardTitle>
-          <PoolBar label="Protection Reserve" amount={pools.protection} pct={60} color="#00ff88" />
-          <PoolBar label="Operational Pool"   amount={pools.operational} pct={15} color="#00d4ff" />
-          <PoolBar label="Yield Vault"        amount={pools.yield}      pct={10} color="#ffd700" />
-          <PoolBar label="Ecosystem Pool"     amount={pools.ecosystem}  pct={10} color="#a855f7" />
-          <PoolBar label="Recovery Fund"      amount={pools.recovery}   pct={5}  color="#ff6b35" />
+          <CardTitle sub="Current public testnet ledger balances; percentages are the configured premium split">Pool Distribution</CardTitle>
+          <PoolBar label="Protection Reserve" amount={pools.protection} pct={60} color="#00ff88" unavailableText={poolStatus} />
+          <PoolBar label="Operational Pool"   amount={pools.operational} pct={15} color="#00d4ff" unavailableText={poolStatus} />
+          <PoolBar label="Yield Vault"        amount={pools.yield}      pct={10} color="#ffd700" unavailableText={poolStatus} />
+          <PoolBar label="Ecosystem Pool"     amount={pools.ecosystem}  pct={10} color="#a855f7" unavailableText={poolStatus} />
+          <PoolBar label="Recovery Fund"      amount={pools.recovery}   pct={5}  color="#ff6b35" unavailableText={poolStatus} />
         </Card>
         <Card accent="#00ff88">
           <CardTitle sub="Recorded testnet evidence">Deployment Activity</CardTitle>
@@ -572,9 +590,7 @@ function OverviewTab({ pools, wallet }) {
               SafeFi is actively onboarding token projects. When a partner integrates,
               their token will appear here with live pool stats and protection status.
             </div>
-            <div style={{ display:"inline-flex", alignItems:"center", gap:8, background:"rgba(0,255,136,0.08)", border:"1px solid rgba(0,255,136,0.2)", borderRadius:10, padding:"10px 20px" }}>
-              <span style={{ color:"#00ff88", fontSize:13, fontWeight:600 }}>→ Partner Onboarding tab to apply</span>
-            </div>
+            <button onClick={onPartnerApply} style={{ display:"inline-flex", alignItems:"center", gap:8, background:"rgba(0,255,136,0.08)", border:"1px solid rgba(0,255,136,0.2)", borderRadius:10, padding:"10px 20px", color:"#00ff88", fontSize:13, fontWeight:600, cursor:"pointer" }}>→ Apply for Partner Onboarding</button>
           </div>
         ) : (
           <div style={{ display:"grid", gridTemplateColumns:"repeat(auto-fill,minmax(280px,1fr))", gap:16 }}>
@@ -626,7 +642,7 @@ function OverviewTab({ pools, wallet }) {
 // ═══════════════════════════════════════════════════════════
 // POOLS TAB
 // ═══════════════════════════════════════════════════════════
-function PoolsTab({ pools }) {
+function PoolsTab({ pools, poolStatus, poolError, loadingLive, refreshPools }) {
   const poolDefs = [
     { name:"Protection Reserve", key:"protection", pct:"60%", color:"#00ff88", icon:"🛡️", desc:"Primary claim funding vault. Pays USDC to SFI contract on every approved claim. Must maintain min 5% of integrated TVL." },
     { name:"Operational Pool",   key:"operational",pct:"15%", color:"#00d4ff", icon:"⚙️", desc:"Funds team operations, infrastructure costs, legal compliance, and day-to-day protocol management." },
@@ -638,7 +654,11 @@ function PoolsTab({ pools }) {
     <div style={{ animation:"fadeUp 0.4s ease" }}>
       <div style={{ marginBottom:28 }}>
         <h1 style={{ fontSize:30, fontWeight:700, color:"#f1f5f9", letterSpacing:"-0.02em", marginBottom:6 }}>Pool <span style={{ background:"linear-gradient(90deg,#00d4ff,#00ff88)", WebkitBackgroundClip:"text", WebkitTextFillColor:"transparent" }}>Balances</span></h1>
-        <p style={{ color:"#475569", fontSize:14 }}>Every premium routed through SafeFi is ledgered on-chain across the configured pools.</p>
+        <p style={{ color:"#475569", fontSize:14 }}>Public BSC Testnet ledger balances from the SafeFi PremiumPool contract. The percentages show how new premiums are allocated.</p>
+      </div>
+      <div style={{ display:"flex", alignItems:"center", gap:12, marginBottom:18, flexWrap:"wrap" }}>
+        <span role="status" style={{ color:poolError ? "#f8d775" : "#64748b", fontSize:12 }}>{poolError ? "Public testnet balances could not be loaded. No wallet is needed to view them." : "These are protocol balances, not your personal wallet balance."}</span>
+        <button onClick={refreshPools} disabled={loadingLive} style={{ background:"none", border:0, color:"#00d4ff", fontSize:12, cursor:"pointer" }}>{loadingLive ? "Refreshing…" : "Refresh balances"}</button>
       </div>
       <div style={{ display:"grid", gridTemplateColumns:"repeat(auto-fit,minmax(260px,1fr))", gap:18, marginBottom:24 }}>
         {poolDefs.map((p,i)=>(
@@ -647,7 +667,7 @@ function PoolsTab({ pools }) {
             <div style={{ fontSize:26, marginBottom:10 }}>{p.icon}</div>
             <div style={{ fontSize:11, color:"#475569", letterSpacing:"0.1em", textTransform:"uppercase", marginBottom:3 }}>{p.pct} of premiums</div>
             <div style={{ fontSize:16, fontWeight:700, color:"#e2e8f0", marginBottom:6 }}>{p.name}</div>
-            <div style={{ fontSize:26, fontWeight:800, color:p.color, fontFamily:"monospace", marginBottom:12 }}>{pools[p.key] === null ? "Connect wallet" : `${fmt(pools[p.key])} TestUSDC`}</div>
+            <div style={{ fontSize:26, fontWeight:800, color:p.color, fontFamily:"monospace", marginBottom:12 }}>{pools[p.key] === null ? poolStatus : `${fmt(pools[p.key])} TestUSDC`}</div>
             <div style={{ fontSize:12, color:"#475569", lineHeight:1.7 }}>{p.desc}</div>
             <div style={{ position:"absolute", bottom:0, left:0, right:0, height:2, background:`linear-gradient(90deg,transparent,${p.color},transparent)` }} />
           </div>
