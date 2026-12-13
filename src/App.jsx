@@ -655,15 +655,14 @@ function PoolsTab({ pools }) {
       </div>
       <Card accent="#ffd700">
         <CardTitle sub="No live DeFi deployment is shown or implied">Yield integrations under consideration</CardTitle>
-        <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:16 }}>
-          {[{name:"Aave V3",color:"#9b5de5",deployed:"0.00",mainnet:"0x6807dc923806fE8Fd134338EABCA509979a7e0cB"},{name:"Compound V3",color:"#00b4d8",deployed:"0.00",mainnet:"0xEFAACF73CE2D38ED40991f29E72B12C74bd4cf23"}].map((p,i)=>(
+        <div className="sf-dual" style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:16 }}>
+          {[{name:"Aave V3",color:"#9b5de5"},{name:"Compound V3",color:"#00b4d8"}].map((p,i)=>(
             <div key={i} style={{ background:"#070d1a", borderRadius:14, padding:20, border:`1px solid ${p.color}22` }}>
               <div style={{ display:"flex", justifyContent:"space-between", marginBottom:12, alignItems:"center" }}>
                 <span style={{ fontWeight:600, color:"#e2e8f0", fontSize:15 }}>{p.name}</span>
                 <Badge color={p.color}>Not deployed</Badge>
               </div>
-              <div style={{ fontFamily:"monospace", fontSize:24, fontWeight:700, color:p.color, marginBottom:4 }}>${p.deployed}</div>
-              <div style={{ color:"#334155", fontSize:11, fontFamily:"monospace" }}>{p.mainnet.slice(0,18)}...</div>
+              <div style={{ color:"#94a3b8", fontSize:12, lineHeight:1.6 }}>Potential future integration. No SafeFi funds are deployed here.</div>
             </div>
           ))}
         </div>
@@ -801,8 +800,8 @@ function MyProtectionTab({ wallet, notify, connectWallet }) {
         <div style={{ fontSize: 56, marginBottom: 16 }}>🛡️</div>
         <h2 style={{ fontSize: 22, color: "#f1f5f9", marginBottom: 8 }}>Your Protection Dashboard</h2>
         <p style={{ color: "#475569", marginBottom: 8, lineHeight: 1.8 }}>
-          Connect your wallet to see which SafeFi partner tokens you hold,
-          your SFI balance, and your claim history.
+          Connect a BSC Testnet wallet to inspect its SFI balance. Partner-token
+          holdings and claim history need a live receipt and claims indexer.
         </p>
         <p style={{ color: "#475569", fontSize: 13, marginBottom: 28 }}>
           Protection applies when a partner token uses the explicit SafeFi protected-transfer route. Ordinary transfers remain ordinary.
@@ -818,8 +817,8 @@ function MyProtectionTab({ wallet, notify, connectWallet }) {
             {[
               { step: "01", title: "Use the Protected Route", desc: "A partner opts into SafeFi’s router; the premium is explicit and the token itself does not need to change.", color: "#00d4ff", icon: "💳" },
               { step: "02", title: "Incident Evidence", desc: "A future monitored incident process would collect and assess evidence. Automated public monitoring is not live.", color: "#ffd700", icon: "🔍" },
-              { step: "03", title: "Claim Submitted", desc: "Monitor calculates your exact loss based on your token balance at the time of the exploit.", color: "#a855f7", icon: "📋" },
-          { step: "04", title: "Claim Approved", desc: "After monitor quorum, oracle checks, eligibility, and coverage checks, approved claims can mint SFI against reserve backing.", color: "#00ff88", icon: "🪙" },
+              { step: "03", title: "Claim Assessment", desc: "In a future public process, authorized monitors would assess loss evidence and coverage. Public claims intake is not live.", color: "#a855f7", icon: "📋" },
+              { step: "04", title: "Testnet Claim Path", desc: "The configured testnet claim path checks monitor quorum, oracle data, eligibility, and coverage evidence before a payout.", color: "#00ff88", icon: "🪙" },
               { step: "05", title: "Testnet Redemption", desc: "A holder can request testnet redemption when the SFI contract is unpaused and has sufficient test reserves.", color: "#ff6b35", icon: "💰" },
             ].map((s, i) => (
               <div key={i} style={{ background: "#070d1a", border: `1px solid ${s.color}18`, borderRadius: 14, padding: 20, position: "relative" }}>
