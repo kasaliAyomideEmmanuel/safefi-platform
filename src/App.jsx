@@ -85,10 +85,6 @@ const LOGO_B64 = "iVBORw0KGgoAAAANSUhEUgAAAfQAAAH0CAYAAADL1t+KAAABCGlDQ1BJQ0MgUH
 // ── Demonstration data ───────────────────────────────────
 // These rows are intentionally labelled as examples until the UI is connected
 // to a public RPC/indexer for live ClaimEngine reads.
-const DEMO_POOLS = {
-  protection: 144000, operational: 36000,
-  yield: 24000, ecosystem: 24000, recovery: 12000,
-};
 const ALL_EVENTS = [
   "LiquidityPoolDrain","FlashLoanAttack","PriceManipulation","RugPull","HoneypotTrap",
   "FrontRunning","SandwichAttack","GovernanceAttack","OracleManipulation","ReentrancyAttack",
@@ -207,7 +203,7 @@ function PoolBar({ label, amount, pct, color }) {
     <div style={{ marginBottom:18 }}>
       <div style={{ display:"flex", justifyContent:"space-between", marginBottom:6 }}>
         <span style={{ color:"#94a3b8", fontSize:13 }}>{label}</span>
-        <span style={{ color:"#e2e8f0", fontSize:13, fontWeight:600 }}>${fmt(amount)} <span style={{ color:"#475569", fontSize:11 }}>({pct}%)</span></span>
+        <span style={{ color:"#e2e8f0", fontSize:13, fontWeight:600 }}>{amount === null ? "Connect wallet" : `${fmt(amount)} TestUSDC`} <span style={{ color:"#475569", fontSize:11 }}>({pct}%)</span></span>
       </div>
       <div style={{ height:6, background:"#1e293b", borderRadius:3, overflow:"hidden" }}>
         <div style={{ height:"100%", width:`${w}%`, background:color, borderRadius:3, transition:"width 1.2s cubic-bezier(0.4,0,0.2,1)", boxShadow:`0 0 12px ${color}66` }} />
@@ -244,7 +240,7 @@ function Badge({ children, color }) {
 function Notification({ msg, color, onClose }) {
   useEffect(()=>{ const t=setTimeout(onClose,4000); return()=>clearTimeout(t); },[]);
   return (
-    <div style={{
+    <div className="sf-status" role="status" style={{
       position:"fixed", top:24, right:24, zIndex:1000,
       background:"#0f172a", border:`1px solid ${color}44`, borderRadius:12,
       padding:"14px 20px", color, fontSize:13, fontWeight:500,
@@ -292,6 +288,9 @@ export default function SafeFiApp() {
   const [tab, setTab] = useState("overview");
   const [wallet, setWallet] = useState(null);
   const [notification, setNotification] = useState(null);
+  const [noticeLog, setNoticeLog] = useState(() => {
+    try { return JSON.parse(localStorage.getItem('safefi-notices') || '[]'); } catch { return []; }
+  });
   const [mounted, setMounted] = useState(false);
   const [liveData, setLiveData] = useState(null);
   const [loadingLive, setLoadingLive] = useState(false);
@@ -318,7 +317,14 @@ export default function SafeFiApp() {
     };
   }, []);
 
-  const notify = (msg, color="#00ff88") => setNotification({ msg, color });
+  const notify = (msg, color="#00ff88") => {
+    setNotification({ msg, color });
+    setNoticeLog((items) => {
+      const next = [{ msg, color, at: new Date().toISOString() }, ...items].slice(0, 30);
+      try { localStorage.setItem('safefi-notices', JSON.stringify(next)); } catch { /* storage unavailable */ }
+      return next;
+    });
+  };
 
   // ── Connect wallet ──────────────────────────────────────
   const connectWallet = async () => {
@@ -346,8 +352,10 @@ export default function SafeFiApp() {
   const fetchLiveData = async (addr) => {
     setLoadingLive(true);
     try {
+      const provider = getInjectedProvider();
+      if (!provider) throw new Error("No wallet provider");
       const call = async (to, sig, decode) => {
-        const data = await window.ethereum.request({
+        const data = await provider.request({
           method:"eth_call",
           params:[{ to, data: sig }, "latest"]
         });
@@ -371,9 +379,9 @@ export default function SafeFiApp() {
   // Simple 4-byte selector (placeholder — real app uses ethers.js)
   const keccak4 = (sig) => {
     const sigs = {
-      "protectionReserve()":"45bce68a","operationalPool()":"ee1d6a2b",
-      "yieldVaultBalance()":"a3d5b315","ecosystemPool()":"c2d1a0f3",
-      "recoveryFund()":"9d8a8f11","totalSupply()":"18160ddd",
+      "protectionReserve()":"c3d0ebee","operationalPool()":"91319872",
+      "yieldVaultBalance()":"c2825fd7","ecosystemPool()":"7cbd26ef",
+      "recoveryFund()":"732da9e1","totalSupply()":"18160ddd",
       "balanceOf(address)":"70a08231"
     };
     return sigs[sig] || "00000000";
@@ -385,7 +393,7 @@ export default function SafeFiApp() {
     yield: liveData.yieldBal/1e6,
     ecosystem: liveData.ecosystem/1e6,
     recovery: liveData.recovery/1e6,
-  } : DEMO_POOLS;
+  } : { protection:null, operational:null, yield:null, ecosystem:null, recovery:null };
 
   const tabs = [
     { id:"overview", label:"Overview", icon:"⬡" },
@@ -393,6 +401,9 @@ export default function SafeFiApp() {
     { id:"claims",   label:"Claims",   icon:"◉" },
     { id:"protect",  label:"My Protection", icon:"🛡" },
     { id:"buy",      label:"Buy Protected", icon:"⚡" },
+    { id:"verify",   label:"Verification Centre", icon:"✓" },
+    { id:"recovery", label:"Recovery Centre", icon:"↻" },
+    { id:"notices",  label:"Notifications", icon:"◉" },
     { id:"partner",  label:"Partner Onboarding", icon:"⬡" },
     { id:"contracts",label:"Contracts", icon:"◈" },
   ];
@@ -411,6 +422,7 @@ export default function SafeFiApp() {
         ::-webkit-scrollbar-thumb{background:#334155;border-radius:2px}
         button:hover:not(:disabled){filter:brightness(1.1);transform:translateY(-1px)}
         button{transition:all 0.2s}
+        @media(max-width:700px){.sf-main{padding:16px!important}.sf-header{padding:14px 16px!important;gap:12px;flex-wrap:wrap}.sf-dual{grid-template-columns:1fr!important}.sf-four{grid-template-columns:repeat(2,minmax(0,1fr))!important}.sf-flex{flex-wrap:wrap!important}.sf-nav{padding:0 12px!important}.sf-nav button{padding:12px!important}.sf-status{right:12px!important;left:12px!important;max-width:none!important}}
       `}</style>
 
       {notification && <Notification {...notification} onClose={()=>setNotification(null)} />}
@@ -421,7 +433,7 @@ export default function SafeFiApp() {
       <div style={{ position:"fixed", bottom:"10%", right:0, width:400, height:400, borderRadius:"50%", background:"radial-gradient(circle,rgba(0,255,136,0.04) 0%,transparent 70%)", pointerEvents:"none", zIndex:0 }} />
 
       {/* ── HEADER ── */}
-      <header style={{ position:"sticky", top:0, zIndex:100, background:"rgba(7,13,26,0.94)", backdropFilter:"blur(20px)", borderBottom:"1px solid rgba(255,255,255,0.05)", padding:"0 28px", height:64, display:"flex", alignItems:"center", justifyContent:"space-between" }}>
+      <header className="sf-header" style={{ position:"sticky", top:0, zIndex:100, background:"rgba(7,13,26,0.94)", backdropFilter:"blur(20px)", borderBottom:"1px solid rgba(255,255,255,0.05)", padding:"0 28px", minHeight:64, display:"flex", alignItems:"center", justifyContent:"space-between" }}>
         <div style={{ display:"flex", alignItems:"center", gap:10 }}>
           <img src="/safefi-logo-transparent.png" alt="SafeFi" style={{ width:42, height:42, objectFit:"contain", filter:"drop-shadow(0 0 10px rgba(0,220,80,0.5))" }} />
           <div>
@@ -449,7 +461,7 @@ export default function SafeFiApp() {
       </header>
 
       {/* ── NAV ── */}
-      <div style={{ display:"flex", gap:2, padding:"0 28px", borderBottom:"1px solid rgba(255,255,255,0.05)", overflowX:"auto", position:"relative", zIndex:1 }}>
+      <div className="sf-nav" style={{ display:"flex", gap:2, padding:"0 28px", borderBottom:"1px solid rgba(255,255,255,0.05)", overflowX:"auto", position:"relative", zIndex:1 }}>
         {tabs.map(t=>(
           <button key={t.id} onClick={()=>setTab(t.id)} style={{
             background: tab===t.id ? "rgba(0,212,255,0.08)" : "transparent",
@@ -462,12 +474,15 @@ export default function SafeFiApp() {
       </div>
 
       {/* ── CONTENT ── */}
-      <main style={{ padding:"28px", position:"relative", zIndex:1, maxWidth:1360, margin:"0 auto" }}>
+      <main className="sf-main" style={{ padding:"28px", position:"relative", zIndex:1, maxWidth:1360, margin:"0 auto" }}>
         {tab==="overview"  && <OverviewTab pools={pools} wallet={wallet} />}
         {tab==="pools"     && <PoolsTab pools={pools} />}
         {tab==="claims"    && <ClaimsTab />}
         {tab==="protect"   && <MyProtectionTab wallet={wallet} notify={notify} connectWallet={connectWallet} />}
-        {tab==="buy"       && <BuyProtectedTab wallet={wallet} connectWallet={connectWallet} />}
+        {tab==="buy"       && <BuyProtectedTab wallet={wallet} connectWallet={connectWallet} notify={notify} />}
+        {tab==="verify"    && <VerificationCentre wallet={wallet} />}
+        {tab==="recovery"  && <RecoveryCentre />}
+        {tab==="notices"   && <NotificationsCentre items={noticeLog} />}
         {tab==="partner"   && <PartnerTab wallet={wallet} notify={notify} connectWallet={connectWallet} />}
         {tab==="contracts" && <ContractsTab />}
       </main>
@@ -484,7 +499,8 @@ export default function SafeFiApp() {
 // OVERVIEW TAB
 // ═══════════════════════════════════════════════════════════
 function OverviewTab({ pools, wallet }) {
-  const total = Object.values(pools).reduce((a,b)=>a+b,0);
+  const hasLivePools = pools.protection !== null;
+  const total = hasLivePools ? Object.values(pools).reduce((a,b)=>a+b,0) : null;
   return (
     <div style={{ animation:"fadeUp 0.4s ease" }}>
       <div style={{ marginBottom:28 }}>
@@ -495,8 +511,8 @@ function OverviewTab({ pools, wallet }) {
       </div>
 
       <div style={{ display:"grid", gridTemplateColumns:"repeat(auto-fit,minmax(200px,1fr))", gap:16, marginBottom:28 }}>
-        <StatCard label="Total Protected" value={total} prefix="$" accent="#00d4ff" icon="🛡️" sub="All 5 pool vaults" />
-        <StatCard label="Protection Reserve" value={pools.protection} prefix="$" accent="#00ff88" icon="🏦" sub="60% of premiums" />
+        <StatCard label="Pool Total" value={hasLivePools ? total : "Connect wallet"} prefix={hasLivePools ? "$" : ""} accent="#00d4ff" icon="🛡️" sub="Testnet accounting, not insured value" />
+        <StatCard label="Protection Reserve" value={hasLivePools ? pools.protection : "Connect wallet"} prefix={hasLivePools ? "$" : ""} accent="#00ff88" icon="🏦" sub="Testnet accounting" />
         <StatCard label="Deployed Contracts" value={19} accent="#00d4ff" icon="⛓️" sub="BSC Testnet" />
         <StatCard label="Source Verified" value={17} accent="#00ff88" icon="✓" sub="BscScan" />
         <StatCard label="Protected Transfer" value="PASS" accent="#00ff88" icon="🛡️" sub="999,000 recipient units" />
@@ -504,9 +520,9 @@ function OverviewTab({ pools, wallet }) {
         <StatCard label="Event Types" value={40} accent="#a855f7" icon="⚡" sub="Eligibility vectors" />
       </div>
 
-      <div style={{ display:"grid", gridTemplateColumns:"1.2fr 1fr", gap:20 }}>
+      <div className="sf-dual" style={{ display:"grid", gridTemplateColumns:"1.2fr 1fr", gap:20 }}>
         <Card accent="#00d4ff">
-          <CardTitle sub="5 isolated USDC vaults — auto-split on every premium">Pool Distribution</CardTitle>
+          <CardTitle sub="Configured testnet pool accounting; connect a wallet for balances">Pool Distribution</CardTitle>
           <PoolBar label="Protection Reserve" amount={pools.protection} pct={60} color="#00ff88" />
           <PoolBar label="Operational Pool"   amount={pools.operational} pct={15} color="#00d4ff" />
           <PoolBar label="Yield Vault"        amount={pools.yield}      pct={10} color="#ffd700" />
@@ -516,7 +532,7 @@ function OverviewTab({ pools, wallet }) {
         <Card accent="#00ff88">
           <CardTitle sub="Recorded testnet evidence">Deployment Activity</CardTitle>
           {[
-            { type:"DEPLOYED", label:"17-contract BSC Testnet manifest", amount:"chain 97", time:"verified", color:"#00d4ff" },
+            { type:"DEPLOYED", label:"19-contract BSC Testnet manifest", amount:"chain 97", time:"testnet", color:"#00d4ff" },
             { type:"SMOKE PASS", label:"Protected transfer + premium split", amount:"999,000 / 1,000", time:"BscScan", color:"#00ff88" },
             { type:"CLAIM PASS", label:"Two-monitor quorum claim", amount:"999,000 SFI", time:"testnet", color:"#ffd700" },
             { type:"SECURITY PASS", label:"Reentrancy and invariant suites", amount:"all pass", time:"local", color:"#a855f7" },
@@ -614,7 +630,7 @@ function PoolsTab({ pools }) {
   const poolDefs = [
     { name:"Protection Reserve", key:"protection", pct:"60%", color:"#00ff88", icon:"🛡️", desc:"Primary claim funding vault. Pays USDC to SFI contract on every approved claim. Must maintain min 5% of integrated TVL." },
     { name:"Operational Pool",   key:"operational",pct:"15%", color:"#00d4ff", icon:"⚙️", desc:"Funds team operations, infrastructure costs, legal compliance, and day-to-day protocol management." },
-    { name:"Yield Vault",        key:"yield",      pct:"10%", color:"#ffd700", icon:"📈", desc:"Idle capital deployed to Aave V3 and Compound V3 on BNB Chain for passive yield generation." },
+    { name:"Yield Vault",        key:"yield",      pct:"10%", color:"#ffd700", icon:"📈", desc:"Accounting allocation for future yield strategies. No live Aave or Compound deployment is shown." },
     { name:"Ecosystem Pool",     key:"ecosystem",  pct:"10%", color:"#a855f7", icon:"🌱", desc:"Community grants, strategic partnerships, growth initiatives, and ecosystem development." },
     { name:"Recovery Fund",      key:"recovery",   pct:"5%",  color:"#ff6b35", icon:"🔄", desc:"Project-specific recovery for catastrophic events. Tracked per partner project." },
   ];
@@ -631,20 +647,20 @@ function PoolsTab({ pools }) {
             <div style={{ fontSize:26, marginBottom:10 }}>{p.icon}</div>
             <div style={{ fontSize:11, color:"#475569", letterSpacing:"0.1em", textTransform:"uppercase", marginBottom:3 }}>{p.pct} of premiums</div>
             <div style={{ fontSize:16, fontWeight:700, color:"#e2e8f0", marginBottom:6 }}>{p.name}</div>
-            <div style={{ fontSize:26, fontWeight:800, color:p.color, fontFamily:"monospace", marginBottom:12 }}>${fmt(pools[p.key])}</div>
+            <div style={{ fontSize:26, fontWeight:800, color:p.color, fontFamily:"monospace", marginBottom:12 }}>{pools[p.key] === null ? "Connect wallet" : `${fmt(pools[p.key])} TestUSDC`}</div>
             <div style={{ fontSize:12, color:"#475569", lineHeight:1.7 }}>{p.desc}</div>
             <div style={{ position:"absolute", bottom:0, left:0, right:0, height:2, background:`linear-gradient(90deg,transparent,${p.color},transparent)` }} />
           </div>
         ))}
       </div>
       <Card accent="#ffd700">
-        <CardTitle sub="Idle yield capital deployed to DeFi protocols">Yield Deployment — Aave V3 & Compound V3</CardTitle>
+        <CardTitle sub="No live DeFi deployment is shown or implied">Yield integrations under consideration</CardTitle>
         <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:16 }}>
           {[{name:"Aave V3",color:"#9b5de5",deployed:"0.00",mainnet:"0x6807dc923806fE8Fd134338EABCA509979a7e0cB"},{name:"Compound V3",color:"#00b4d8",deployed:"0.00",mainnet:"0xEFAACF73CE2D38ED40991f29E72B12C74bd4cf23"}].map((p,i)=>(
             <div key={i} style={{ background:"#070d1a", borderRadius:14, padding:20, border:`1px solid ${p.color}22` }}>
               <div style={{ display:"flex", justifyContent:"space-between", marginBottom:12, alignItems:"center" }}>
                 <span style={{ fontWeight:600, color:"#e2e8f0", fontSize:15 }}>{p.name}</span>
-                <Badge color={p.color}>Mainnet Ready</Badge>
+                <Badge color={p.color}>Not deployed</Badge>
               </div>
               <div style={{ fontFamily:"monospace", fontSize:24, fontWeight:700, color:p.color, marginBottom:4 }}>${p.deployed}</div>
               <div style={{ color:"#334155", fontSize:11, fontFamily:"monospace" }}>{p.mainnet.slice(0,18)}...</div>
@@ -671,8 +687,8 @@ function ClaimsTab() {
         <strong>Testnet evidence:</strong> This dashboard presents SafeFi’s deployed BSC Testnet contracts and validation results. Claim records become live when connected to the on-chain claims indexer.
       </div>
 
-      <div style={{ display:"grid", gridTemplateColumns:"repeat(4,1fr)", gap:12, marginBottom:24 }}>
-        {[{label:"Contracts deployed",v:17,c:"#00d4ff"},{label:"Sources verified",v:"17/17",c:"#00ff88"},{label:"Eligibility vectors",v:40,c:"#a855f7"},{label:"Monitor quorum",v:"2/2",c:"#ffd700"}].map((s,i)=>(
+      <div className="sf-four" style={{ display:"grid", gridTemplateColumns:"repeat(4,1fr)", gap:12, marginBottom:24 }}>
+        {[{label:"Contracts deployed",v:19,c:"#00d4ff"},{label:"Earlier sources verified",v:17,c:"#00ff88"},{label:"Eligibility vectors tested",v:40,c:"#a855f7"},{label:"Claim test quorum",v:"2/2",c:"#ffd700"}].map((s,i)=>(
           <div key={i} style={{ background:"#0f172a", border:`1px solid ${s.c}18`, borderRadius:14, padding:"16px 20px" }}>
             <div style={{ fontSize:11, color:"#475569", textTransform:"uppercase", letterSpacing:"0.1em", marginBottom:6 }}>{s.label}</div>
             <div style={{ fontSize:24, fontWeight:700, color:s.c, fontFamily:"monospace" }}>{s.v}</div>
@@ -708,7 +724,7 @@ function ClaimsTab() {
 
       {/* 40 event types */}
       <Card accent="#a855f7" style={{ marginTop:20 }}>
-        <CardTitle sub="40 DeFi attack patterns automatically detected and processed">Covered Event Types</CardTitle>
+        <CardTitle sub="40 event categories tested in the eligibility engine; automatic detection is not live">Tested Event Types</CardTitle>
         <div style={{ display:"flex", flexWrap:"wrap", gap:8 }}>
           {ALL_EVENTS.map((e,i)=>(
             <span key={i} style={{ background:"#070d1a", border:"1px solid rgba(168,85,247,0.2)", borderRadius:20, padding:"4px 12px", fontSize:11, color:"#94a3b8", fontFamily:"monospace" }}>
@@ -732,12 +748,6 @@ function MyProtectionTab({ wallet, notify, connectWallet }) {
   const [claimHistory, setClaimHistory] = useState([]);
   const [activeSection, setActiveSection] = useState("overview");
 
-  // Demo protection data
-  const DEMO_PROTECTED_TOKENS = [
-    { name: "PartnerToken A", symbol: "PTA", chain: "BNB Chain", balance: "10,000", valueUSD: "500", protected: true, premiumRate: "0.15%", since: "Jan 2026" },
-    { name: "PartnerToken B", symbol: "PTB", chain: "BNB Chain", balance: "5,500", valueUSD: "275", protected: true, premiumRate: "0.10%", since: "Feb 2026" },
-    { name: "PartnerToken C", symbol: "PTC", chain: "Polygon", balance: "2,000", valueUSD: "100", protected: true, premiumRate: "0.20%", since: "Mar 2026" },
-  ];
 
   useEffect(() => {
     if (wallet) fetchSFIBalance();
@@ -807,10 +817,10 @@ function MyProtectionTab({ wallet, notify, connectWallet }) {
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 16 }}>
             {[
               { step: "01", title: "Use the Protected Route", desc: "A partner opts into SafeFi’s router; the premium is explicit and the token itself does not need to change.", color: "#00d4ff", icon: "💳" },
-              { step: "02", title: "Exploit Detected", desc: "SafeFi monitor detects the attack on-chain within seconds. No report needed from you.", color: "#ffd700", icon: "🔍" },
+              { step: "02", title: "Incident Evidence", desc: "A future monitored incident process would collect and assess evidence. Automated public monitoring is not live.", color: "#ffd700", icon: "🔍" },
               { step: "03", title: "Claim Submitted", desc: "Monitor calculates your exact loss based on your token balance at the time of the exploit.", color: "#a855f7", icon: "📋" },
           { step: "04", title: "Claim Approved", desc: "After monitor quorum, oracle checks, eligibility, and coverage checks, approved claims can mint SFI against reserve backing.", color: "#00ff88", icon: "🪙" },
-              { step: "05", title: "Redeem Anytime", desc: "Come here and click Redeem to swap your SFI tokens back to USDC at any time.", color: "#ff6b35", icon: "💰" },
+              { step: "05", title: "Testnet Redemption", desc: "A holder can request testnet redemption when the SFI contract is unpaused and has sufficient test reserves.", color: "#ff6b35", icon: "💰" },
             ].map((s, i) => (
               <div key={i} style={{ background: "#070d1a", border: `1px solid ${s.color}18`, borderRadius: 14, padding: 20, position: "relative" }}>
                 <div style={{ fontSize: 11, color: s.color, fontFamily: "monospace", fontWeight: 700, marginBottom: 8, letterSpacing: "0.1em" }}>STEP {s.step}</div>
@@ -855,14 +865,14 @@ function MyProtectionTab({ wallet, notify, connectWallet }) {
         </div>
         <div style={{ background: "linear-gradient(135deg,#0f172a,#1e293b)", border: "1px solid rgba(255,215,0,0.2)", borderRadius: 16, padding: "22px 24px", position: "relative", overflow: "hidden" }}>
           <div style={{ fontSize: 11, color: "#475569", textTransform: "uppercase", letterSpacing: "0.1em", marginBottom: 6 }}>Total Value Protected</div>
-          <div style={{ fontSize: 28, fontWeight: 700, color: "#ffd700", fontFamily: "monospace" }}>$875</div>
-          <div style={{ fontSize: 12, color: "#475569", marginTop: 4 }}>Across all partner tokens</div>
+          <div style={{ fontSize: 28, fontWeight: 700, color: "#ffd700", fontFamily: "monospace" }}>—</div>
+          <div style={{ fontSize: 12, color: "#475569", marginTop: 4 }}>No live valuation feed</div>
           <div style={{ position: "absolute", bottom: 0, left: 0, right: 0, height: 2, background: "linear-gradient(90deg,transparent,#ffd700,transparent)" }} />
         </div>
         <div style={{ background: "linear-gradient(135deg,#0f172a,#1e293b)", border: "1px solid rgba(168,85,247,0.2)", borderRadius: 16, padding: "22px 24px", position: "relative", overflow: "hidden" }}>
           <div style={{ fontSize: 11, color: "#475569", textTransform: "uppercase", letterSpacing: "0.1em", marginBottom: 6 }}>Claims Received</div>
-          <div style={{ fontSize: 28, fontWeight: 700, color: "#a855f7", fontFamily: "monospace" }}>{claimHistory.length}</div>
-          <div style={{ fontSize: 12, color: "#475569", marginTop: 4 }}>Total payouts received</div>
+          <div style={{ fontSize: 28, fontWeight: 700, color: "#a855f7", fontFamily: "monospace" }}>—</div>
+          <div style={{ fontSize: 12, color: "#475569", marginTop: 4 }}>Claim index not connected</div>
           <div style={{ position: "absolute", bottom: 0, left: 0, right: 0, height: 2, background: "linear-gradient(90deg,transparent,#a855f7,transparent)" }} />
         </div>
       </div>
@@ -885,26 +895,7 @@ function MyProtectionTab({ wallet, notify, connectWallet }) {
         <div style={{ animation: "fadeUp 0.3s ease" }}>
           <Card accent="#00d4ff" style={{ marginBottom: 20 }}>
             <CardTitle sub="Partner tokens appear here when their transfers use the SafeFi protected route">Protected Token Holdings</CardTitle>
-            {DEMO_PROTECTED_TOKENS.map((t, i) => (
-              <div key={i} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "16px 0", borderBottom: i < DEMO_PROTECTED_TOKENS.length - 1 ? "1px solid rgba(255,255,255,0.04)" : "none" }}>
-                <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
-                  <div style={{ width: 40, height: 40, borderRadius: 12, background: "linear-gradient(135deg,#00d4ff22,#00ff8822)", border: "1px solid rgba(0,212,255,0.2)", display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 700, color: "#00d4ff", fontSize: 14 }}>
-                    {t.symbol.slice(0, 2)}
-                  </div>
-                  <div>
-                    <div style={{ fontWeight: 600, color: "#e2e8f0", fontSize: 14 }}>{t.name}</div>
-                    <div style={{ fontSize: 12, color: "#475569" }}>{t.chain} · Premium {t.premiumRate} · Since {t.since}</div>
-                  </div>
-                </div>
-                <div style={{ textAlign: "right" }}>
-                  <div style={{ fontFamily: "monospace", fontSize: 14, color: "#e2e8f0", fontWeight: 600 }}>{t.balance} {t.symbol}</div>
-                  <div style={{ fontSize: 12, color: "#475569" }}>${t.valueUSD}</div>
-                </div>
-                <div style={{ marginLeft: 16 }}>
-                  <span style={{ fontSize: 11, fontWeight: 600, color: "#00ff88", background: "#00ff8811", padding: "3px 10px", borderRadius: 20 }}>✓ Protected</span>
-                </div>
-              </div>
-            ))}
+            <p style={{ color:"#94a3b8", fontSize:13, lineHeight:1.7 }}>No partner-token holdings are verified for this wallet in the current interface. Use the Verification Centre to inspect testnet purchase evidence. A live wallet-specific receipt index is still required before this page can list coverage here.</p>
           </Card>
           <div style={{ background: "#0f172a", border: "1px solid rgba(0,255,136,0.1)", borderRadius: 14, padding: 16, fontSize: 13, color: "#475569", lineHeight: 1.8 }}>
             <span style={{ color: "#00ff88", fontWeight: 600 }}>ℹ️ How you are protected: </span>
@@ -978,8 +969,8 @@ function MyProtectionTab({ wallet, notify, connectWallet }) {
             {claimHistory.length === 0 ? (
               <div style={{ textAlign: "center", padding: "40px 0" }}>
                 <div style={{ fontSize: 40, marginBottom: 12 }}>🛡️</div>
-                <div style={{ color: "#475569", fontSize: 14 }}>No claims yet — your tokens are protected</div>
-                <div style={{ color: "#334155", fontSize: 12, marginTop: 6 }}>If an exploit occurs on any partner token you hold, your payout will appear here automatically</div>
+                <div style={{ color: "#475569", fontSize: 14 }}>Claim history is not connected yet</div>
+                <div style={{ color: "#334155", fontSize: 12, marginTop: 6 }}>This page cannot verify wallet-specific claims or promise an automatic payout.</div>
               </div>
             ) : claimHistory.map((c, i) => (
               <div key={i} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "16px 0", borderBottom: i < claimHistory.length - 1 ? "1px solid rgba(255,255,255,0.04)" : "none" }}>
@@ -1005,9 +996,75 @@ function MyProtectionTab({ wallet, notify, connectWallet }) {
 }
 
 // ═══════════════════════════════════════════════════════════
+// APPLICATION EXPERIENCE CENTRES
+// ═══════════════════════════════════════════════════════════
+function VerificationCentre({ wallet }) {
+  const base = "https://testnet.bscscan.com";
+  const [receiptId, setReceiptId] = useState("");
+  const [receiptResult, setReceiptResult] = useState("");
+  const [checking, setChecking] = useState(false);
+  const checkReceipt = async () => {
+    const id = receiptId.trim();
+    if (!/^0x[0-9a-fA-F]{64}$/.test(id)) { setReceiptResult("Enter a 32-byte receipt ID beginning with 0x."); return; }
+    const provider = getInjectedProvider();
+    if (!provider) { setReceiptResult("Open this site in a browser with a connected wallet to check the registry."); return; }
+    setChecking(true);
+    setReceiptResult("");
+    try {
+      const chainId = await provider.request({ method:"eth_chainId" });
+      if (chainId !== BSC_TESTNET.chainId) throw new Error("Switch your wallet to BNB Chain Testnet and try again.");
+      const raw = await provider.request({ method:"eth_call", params:[{ to:CONTRACTS.purchaseCoverageRegistry, data:`0xcb607e4f${id.slice(2)}` }, "latest"] });
+      if (!/^0x[0-9a-fA-F]{64}$/.test(raw)) throw new Error("The registry returned an unexpected response.");
+      setReceiptResult(BigInt(raw) === 0n ? "No active purchase receipt found for this ID in this registry." : "This ID is recorded as covered in the purchase registry. This does not establish claim eligibility or a payout.");
+    } catch (error) { setReceiptResult(walletErrorMessage(error)); }
+    finally { setChecking(false); }
+  };
+  const items = [
+    ["Protected purchase transaction", `${base}/tx/${PURCHASE_TEST_TX}`, "A test purchase completed and a purchase receipt was recorded."],
+    ["Purchase router", `${base}/address/${CONTRACTS.protectedPurchaseRouter}`, "The BSC Testnet contract that separates the premium and routes the test purchase."],
+    ["Purchase receipt registry", `${base}/address/${CONTRACTS.purchaseCoverageRegistry}`, "Stores purchase receipt data. A recorded receipt is evidence of the route, not a payout guarantee."],
+    ["Protected transfer router", `${base}/address/${CONTRACTS.protectedTransferRouter}`, "A separate testnet route for protected transfers."],
+  ];
+  return <div style={{ animation:"fadeUp 0.4s ease" }}>
+    <h1 style={{ fontSize:30, color:"#f1f5f9", marginBottom:8 }}>Verification Centre</h1>
+    <p style={{ color:"#94a3b8", lineHeight:1.7, marginBottom:22 }}>Check the on-chain evidence before relying on a testnet claim. This page links to public records; it does not certify that a project is safe, audited, or eligible for payment.</p>
+    {wallet && <p style={{ color:"#00d4ff", marginBottom:18 }}>Connected wallet: {wallet}</p>}
+    <Card accent="#00ff88" style={{ marginBottom:18 }}>
+      <h2 style={{ color:"#e2e8f0", fontSize:17, marginBottom:8 }}>Check a purchase receipt</h2>
+      <p style={{ color:"#94a3b8", fontSize:13, lineHeight:1.6, marginBottom:12 }}>Enter a purchase receipt ID to read its status directly from the BSC Testnet registry.</p>
+      <div className="sf-flex" style={{ display:"flex", gap:10 }}><input aria-label="Purchase receipt ID" value={receiptId} onChange={(event)=>setReceiptId(event.target.value)} placeholder="0x… receipt ID" style={{ flex:1, minWidth:0, background:"#0b1221", border:"1px solid #334155", borderRadius:9, padding:"11px 12px", color:"#e2e8f0" }} /><Btn onClick={checkReceipt} disabled={checking}>{checking ? "Checking…" : "Check receipt"}</Btn></div>
+      {receiptResult && <p role="status" style={{ color:"#f8d775", marginTop:12, fontSize:13 }}>{receiptResult}</p>}
+    </Card>
+    <div style={{ display:"grid", gridTemplateColumns:"repeat(auto-fit,minmax(260px,1fr))", gap:16 }}>
+      {items.map(([title, href, detail]) => <Card key={title} accent="#00d4ff"><h2 style={{ color:"#e2e8f0", fontSize:17, marginBottom:10 }}>{title}</h2><p style={{ color:"#94a3b8", fontSize:13, lineHeight:1.6, marginBottom:14 }}>{detail}</p><a href={href} target="_blank" rel="noreferrer" style={{ color:"#00d4ff", fontSize:13 }}>Inspect on BscScan ↗</a></Card>)}
+    </div>
+    <p style={{ marginTop:22, color:"#f8d775", fontSize:13 }}>Purchase receipts and protected-transfer receipts are separate registries. The current purchase receipt is not wired into an automatic claims decision.</p>
+  </div>;
+}
+
+function RecoveryCentre() {
+  return <div style={{ animation:"fadeUp 0.4s ease" }}>
+    <h1 style={{ fontSize:30, color:"#f1f5f9", marginBottom:8 }}>Recovery Centre</h1>
+    <p style={{ color:"#94a3b8", lineHeight:1.7, marginBottom:22 }}>This is the testnet recovery information area. Public incident intake, automated eligibility decisions, and customer payouts are not live.</p>
+    <div style={{ display:"grid", gridTemplateColumns:"repeat(auto-fit,minmax(260px,1fr))", gap:16 }}>
+      <Card accent="#ff6b35"><h2 style={{ color:"#e2e8f0", fontSize:17, marginBottom:10 }}>If an incident occurs</h2><p style={{ color:"#94a3b8", fontSize:13, lineHeight:1.7 }}>Keep your transaction hash, wallet address, token address, and a description of what happened. Never share a seed phrase or private key. Do not treat this page as a claim submission.</p></Card>
+      <Card accent="#ffd700"><h2 style={{ color:"#e2e8f0", fontSize:17, marginBottom:10 }}>What is required for a claim</h2><p style={{ color:"#94a3b8", fontSize:13, lineHeight:1.7 }}>A qualifying incident would need governed monitoring, oracle checks, eligibility review, valid coverage evidence, and available reserves. The prior two-monitor claim was a testnet validation, not a live public service.</p></Card>
+      <Card accent="#00d4ff"><h2 style={{ color:"#e2e8f0", fontSize:17, marginBottom:10 }}>Current status</h2><p style={{ color:"#94a3b8", fontSize:13, lineHeight:1.7 }}>No public recovery request can be filed here yet. The Recovery Fund is an on-chain accounting category, not a user payout portal.</p></Card>
+    </div>
+  </div>;
+}
+
+function NotificationsCentre({ items }) {
+  return <div style={{ animation:"fadeUp 0.4s ease" }}>
+    <h1 style={{ fontSize:30, color:"#f1f5f9", marginBottom:8 }}>Notifications</h1>
+    <p style={{ color:"#94a3b8", lineHeight:1.7, marginBottom:22 }}>Recent messages from this browser are saved on this device. These are interface notices, not on-chain alerts or a monitored incident feed.</p>
+    {items.length === 0 ? <Card accent="#00d4ff"><p style={{ color:"#94a3b8" }}>No notifications yet.</p></Card> : items.map((item, index) => <div key={`${item.at}-${index}`} style={{ background:"#0f172a", border:`1px solid ${item.color}33`, borderRadius:12, padding:16, marginBottom:10 }}><div style={{ color:item.color, fontSize:13, marginBottom:6 }}>{item.msg}</div><time style={{ color:"#64748b", fontSize:11 }}>{new Date(item.at).toLocaleString()}</time></div>)}
+  </div>;
+}
+
 // TESTNET PURCHASE TAB
 // ═══════════════════════════════════════════════════════════
-function BuyProtectedTab({ wallet, connectWallet }) {
+function BuyProtectedTab({ wallet, connectWallet, notify }) {
   const explorer = "https://testnet.bscscan.com";
   const short = (address) => `${address.slice(0, 8)}…${address.slice(-6)}`;
   const [amount, setAmount] = useState("10");
@@ -1056,6 +1113,7 @@ function BuyProtectedTab({ wallet, connectWallet }) {
       if (receipt) {
         if (BigInt(receipt.status) !== 1n) throw new Error(`${label} reverted. Open the transaction link for details.`);
         setStatus(`${label} confirmed on BSC Testnet.`);
+        notify(`${label} confirmed on BSC Testnet. TX: ${hash.slice(0, 10)}…`);
         await refresh();
         return;
       }
@@ -1066,7 +1124,7 @@ function BuyProtectedTab({ wallet, connectWallet }) {
   const act = async (to, data, label) => {
     setBusy(true); setStatus(""); setTxHash("");
     try { await send(to, data, label); }
-    catch (error) { setStatus(walletErrorMessage(error)); }
+    catch (error) { setStatus(walletErrorMessage(error)); notify(`${label}: ${walletErrorMessage(error)}`, "#ff4444"); }
     finally { setBusy(false); }
   };
   let gross = 0n, premium = 0n, expected = 0n, minOut = 0n, amountError = "";
