@@ -1010,6 +1010,77 @@ function MyProtectionTab({ wallet, notify, connectWallet }) {
 function BuyProtectedTab({ wallet, connectWallet }) {
   const explorer = "https://testnet.bscscan.com";
   const short = (address) => `${address.slice(0, 8)}…${address.slice(-6)}`;
+  const [amount, setAmount] = useState("10");
+  const [balance, setBalance] = useState(null);
+  const [allowance, setAllowance] = useState(0n);
+  const [executionBps, setExecutionBps] = useState(null);
+  const [dexBalance, setDexBalance] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState("");
+  const [txHash, setTxHash] = useState("");
+  const mockDex = "0xe81cfF4480b0Fc836962979fbb03B4e7e3529d3F";
+  const word = (value) => BigInt(value).toString(16).padStart(64, "0");
+  const addr = (value) => {
+    if (!/^0x[0-9a-fA-F]{40}$/.test(value)) throw new Error("Invalid wallet address.");
+    return value.slice(2).toLowerCase().padStart(64, "0");
+  };
+  const units = (value) => {
+    if (!/^(0|[1-9]\d*)(\.\d{1,6})?$/.test(value) || Number(value) <= 0) throw new Error("Enter a positive amount with at most 6 decimal places.");
+    const [whole, fraction = ""] = value.split(".");
+    return BigInt(whole) * 1_000_000n + BigInt(fraction.padEnd(6, "0"));
+  };
+  const format = (value) => (Number(value) / 1_000_000).toLocaleString(undefined, { maximumFractionDigits: 6 });
+  const read = async (provider, to, data) => BigInt(await provider.request({ method:"eth_call", params:[{ to, data }, "latest"] }));
+  const refresh = useCallback(async () => {
+    const provider = getInjectedProvider();
+    if (!wallet || !provider || (await provider.request({ method:"eth_chainId" })).toLowerCase() !== BSC_TESTNET.chainId) return;
+    const [nextBalance, nextAllowance, nextRate, nextDexBalance] = await Promise.all([
+      read(provider, CONTRACTS.testUSDC, `0x70a08231${addr(wallet)}`),
+      read(provider, CONTRACTS.testUSDC, `0xdd62ed3e${addr(wallet)}${addr(CONTRACTS.protectedPurchaseRouter)}`),
+      read(provider, mockDex, "0x2fbfa9e0"),
+      read(provider, CONTRACTS.partnerToken, `0x70a08231${addr(mockDex)}`),
+    ]);
+    setBalance(nextBalance); setAllowance(nextAllowance); setExecutionBps(nextRate); setDexBalance(nextDexBalance);
+  }, [wallet]);
+  useEffect(() => { refresh().catch((error) => setStatus(walletErrorMessage(error))); }, [refresh]);
+  const send = async (to, data, label) => {
+    const provider = getInjectedProvider();
+    if (!provider || !wallet) throw new Error("Connect your testnet wallet first.");
+    await ensureBscTestnet(provider);
+    const accounts = await provider.request({ method:"eth_accounts" });
+    if (!accounts.some((account) => account.toLowerCase() === wallet.toLowerCase())) throw new Error("The connected wallet account changed. Reconnect it first.");
+    const hash = await provider.request({ method:"eth_sendTransaction", params:[{ from:wallet, to, data }] });
+    setTxHash(hash); setStatus(`${label} submitted. Waiting for confirmation…`);
+    for (let i = 0; i < 60; i++) {
+      const receipt = await provider.request({ method:"eth_getTransactionReceipt", params:[hash] });
+      if (receipt) {
+        if (BigInt(receipt.status) !== 1n) throw new Error(`${label} reverted. Open the transaction link for details.`);
+        setStatus(`${label} confirmed on BSC Testnet.`);
+        await refresh();
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+    }
+    setStatus(`${label} is still pending. Check the transaction link.`);
+  };
+  const act = async (to, data, label) => {
+    setBusy(true); setStatus(""); setTxHash("");
+    try { await send(to, data, label); }
+    catch (error) { setStatus(walletErrorMessage(error)); }
+    finally { setBusy(false); }
+  };
+  let gross = 0n, premium = 0n, expected = 0n, minOut = 0n, amountError = "";
+  try {
+    gross = units(amount);
+    premium = gross * 1000n / 1_000_000n;
+    if (premium === 0n) throw new Error("Amount is too small for the 0.10% premium.");
+    if (executionBps !== null) {
+      expected = (gross - premium) * executionBps / 10_000n;
+      minOut = expected * 98n / 100n;
+      if (minOut === 0n) throw new Error("Amount is too small.");
+    }
+  } catch (error) { amountError = error.message; }
+  const ready = wallet && balance !== null && executionBps !== null && !amountError && !busy;
 
   return (
     <div style={{ animation:"fadeUp 0.4s ease" }}>
@@ -1056,9 +1127,24 @@ function BuyProtectedTab({ wallet, connectWallet }) {
         {!wallet ? (
           <button onClick={connectWallet} style={{ background:"linear-gradient(135deg,#00d4ff,#00ff88)", color:"#07111f", border:"none", borderRadius:10, padding:"12px 18px", cursor:"pointer", fontFamily:"inherit", fontWeight:800 }}>Connect Testnet Wallet</button>
         ) : (
-          <div style={{ color:"#00ff88", fontSize:13 }}>Wallet connected: {short(wallet)}</div>
+          <div style={{ color:"#00ff88", fontSize:13 }}>Wallet connected: {short(wallet)} · TestUSDC balance: {balance === null ? "loading" : format(balance)}</div>
         )}
-        <div style={{ marginTop:14, color:"#64748b", fontSize:12, lineHeight:1.6 }}>The customer-facing purchase transaction button will be enabled only after a reviewed UX, partner terms, and independent audit. Do not use this testnet page to collect or send real funds.</div>
+        {wallet && <div style={{ marginTop:20, display:"grid", gap:12, maxWidth:480 }}>
+          <label style={{ color:"#cbd5e1", fontSize:13 }}>TestUSDC amount
+            <input value={amount} onChange={(event) => setAmount(event.target.value)} inputMode="decimal" style={{ display:"block", width:"100%", boxSizing:"border-box", marginTop:6, padding:12, background:"#0b1220", border:"1px solid #334155", borderRadius:8, color:"#f1f5f9", fontSize:16 }} />
+          </label>
+          <div style={{ color:"#94a3b8", fontSize:12, lineHeight:1.6 }}>Premium: {format(premium)} TestUSDC (0.10%) · Expected mock output: {format(expected)} partner tokens · Minimum output: {format(minOut)} (2% below current execution rate). Mock DEX balance: {dexBalance === null ? "loading" : format(dexBalance)} partner tokens.</div>
+          {amountError && <div style={{ color:"#fda4af", fontSize:12 }}>{amountError}</div>}
+          <div style={{ display:"flex", gap:8, flexWrap:"wrap" }}>
+            <button disabled={busy} onClick={() => act(CONTRACTS.testUSDC, `0x40c10f19${addr(wallet)}${word(100n * 1_000_000n)}`, "Mint 100 mock TestUSDC")} style={{ padding:"10px 14px", borderRadius:8, border:"1px solid #334155", background:"#172033", color:"#e2e8f0", cursor:busy ? "wait" : "pointer" }}>Get 100 test tokens</button>
+            <button disabled={!ready || allowance >= gross || balance < gross} onClick={() => act(CONTRACTS.testUSDC, `0x095ea7b3${addr(CONTRACTS.protectedPurchaseRouter)}${word(gross)}`, "Approval")} style={{ padding:"10px 14px", borderRadius:8, border:"none", background:"#00d4ff", color:"#07111f", fontWeight:700, cursor:busy ? "wait" : "pointer" }}>Approve exact amount</button>
+            <button disabled={!ready || allowance < gross || balance < gross || dexBalance < expected} onClick={() => act(CONTRACTS.protectedPurchaseRouter, `0x81517009${addr(CONTRACTS.partnerToken)}${addr(wallet)}${word(gross)}${word(minOut)}${word(BigInt(Math.floor(Date.now()/1000)+1200))}`, "Protected purchase")} style={{ padding:"10px 14px", borderRadius:8, border:"none", background:"#00ff88", color:"#07111f", fontWeight:700, cursor:busy ? "wait" : "pointer" }}>Buy with SafeFi Protection</button>
+          </div>
+          {status && <div role="status" style={{ color:"#e2e8f0", fontSize:12 }}>{status}</div>}
+          {txHash && <a href={`${explorer}/tx/${txHash}`} target="_blank" rel="noreferrer" style={{ color:"#00d4ff", fontSize:12 }}>View your transaction ↗</a>}
+          <button disabled={busy} onClick={() => refresh().catch((error) => setStatus(walletErrorMessage(error)))} style={{ width:"fit-content", border:0, background:"none", color:"#00d4ff", cursor:"pointer" }}>Refresh balances</button>
+        </div>}
+        <div style={{ marginTop:14, color:"#64748b", fontSize:12, lineHeight:1.6 }}>Mock tokens have no monetary value. Each action requires wallet approval and testnet tBNB for gas. This is a testnet pilot, not an audited production purchase or insurance product. Do not send real funds.</div>
       </Card>
     </div>
   );
