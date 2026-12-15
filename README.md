@@ -4,7 +4,7 @@ SafeFi is a protection protocol demonstration for partner tokens. This repositor
 
 [![Live Platform](https://img.shields.io/badge/Live%20Platform-safefi--platform.netlify.app-08C7D9?style=for-the-badge)](https://safefi-platform.netlify.app/)
 [![Network](https://img.shields.io/badge/Network-BNB%20Chain%20Testnet-F0B90B?style=for-the-badge)](https://testnet.bscscan.com/)
-[![Contracts](https://img.shields.io/badge/Contracts-17%20deployed-00A86B?style=for-the-badge)](https://safefi-platform.netlify.app/)
+[![Contracts](https://img.shields.io/badge/Contracts-21%20testnet-00A86B?style=for-the-badge)](https://safefi-platform.netlify.app/)
 [![License](https://img.shields.io/badge/License-MIT-334155?style=for-the-badge)](LICENSE)
 
 Live website: [safefi-platform.netlify.app](https://safefi-platform.netlify.app/)
@@ -22,7 +22,7 @@ The website is an inspection and communication layer. Deployed contracts and Bsc
 - **Overview** - current testnet deployment count, source-verification count, pool accounting model, and validation results.
 - **Pools** - the five-ledger premium allocation: Protection Reserve 60%, Operational Pool 15%, Yield Vault 10%, Ecosystem Pool 10%, and Recovery Fund 5%.
 - **Testnet Evidence** - protected-transfer, two-monitor claim, and local security-test evidence.
-- **My Protection** - wallet-connected SFI balance inspection. Claim history is not fabricated; a live indexed claims feed is a separate future feature.
+- **My Protection** - testnet wallet connection and a clear separation between the earlier SFI claim path and the new mock-TestUSDT payout pilot. A live indexed claims feed is a separate future feature.
 - **Partner Onboarding** - the information a token team needs to request integration and test the protected route.
 - **Contracts** - the complete deployed manifest with direct BscScan links.
 
@@ -32,11 +32,14 @@ The website is an inspection and communication layer. Deployed contracts and Bsc
 | --- | --- |
 | Protected transfer | Recipient received 999,000 units; PremiumCollector accrued 1,000 units; coverage count increased by one. |
 | Two-monitor claim | Claim 2 completed with the configured two-monitor quorum; recipient received 999,000 SFI; coverage receipt was consumed. |
+| Direct mock-TestUSDT payout pilot | Two pilot monitors approved a protected-purchase receipt; the second approval sent 1 openly mintable mock TestUSDT to the receipt recipient and marked the receipt used. This is separate from the earlier SFI ClaimEngine and does not demonstrate real USDT or public claims. |
 | Eligibility boundaries | All 40 qualifying event vectors passed at their exact boundary and failing one-step boundaries were rejected. |
 | Security and invariants | Randomized cashflows, proportional distribution, rounding dust, withdrawal limits, and malicious-token re-entry tests passed locally. |
 | Source verification | Deployed contracts and test-only support contracts were published with matching bytecode and ABI on BscScan. |
 
 Protected-transfer transaction: [view on BscScan](https://testnet.bscscan.com/tx/0xec1f46d38f7dcec9a914856b5399f5913611c53a629009e00d7a78c103b2115d).
+
+Mock-TestUSDT payout transaction: [view on BscScan](https://testnet.bscscan.com/tx/0xa285140cb12003d0979603362226ea34bb46907241a607cbe4235f7a5530946e). The pilot used [TestUSDT](https://testnet.bscscan.com/address/0xC694e7aB3c16616A30778997F17a0d77DEBbCfb7) and [SafeFiUSDTClaimSettlement](https://testnet.bscscan.com/address/0xe38444567a4697B766A38F1756820796CE687458). Its token has no monetary value; the new contract has not been independently audited.
 
 ## Deployed contract manifest
 
