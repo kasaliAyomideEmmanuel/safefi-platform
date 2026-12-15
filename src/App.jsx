@@ -552,7 +552,7 @@ function OverviewTab({ pools, poolStatus, poolError, loadingLive, refreshPools, 
           {[
             { type:"DEPLOYED", label:"19-contract BSC Testnet manifest", amount:"chain 97", time:"testnet", color:"#00d4ff" },
             { type:"SMOKE PASS", label:"Protected transfer + premium split", amount:"999,000 / 1,000", time:"BscScan", color:"#00ff88" },
-            { type:"CLAIM PASS", label:"Two-monitor quorum claim", amount:"999,000 SFI", time:"testnet", color:"#ffd700" },
+            { type:"CLAIM TEST", label:"Earlier SFI testnet claim", amount:"999,000 SFI", time:"testnet", color:"#ffd700" },
             { type:"SECURITY PASS", label:"Reentrancy and invariant suites", amount:"all pass", time:"local", color:"#a855f7" },
             { type:"VERIFIED", label:"Contract sources published", amount:"17 / 17", time:"BscScan", color:"#00ff88" },
           ].map((ev,i)=>(
@@ -644,7 +644,7 @@ function OverviewTab({ pools, poolStatus, poolError, loadingLive, refreshPools, 
 // ═══════════════════════════════════════════════════════════
 function PoolsTab({ pools, poolStatus, poolError, loadingLive, refreshPools }) {
   const poolDefs = [
-    { name:"Protection Reserve", key:"protection", pct:"60%", color:"#00ff88", icon:"🛡️", desc:"Primary claim funding vault. Pays USDC to SFI contract on every approved claim. Must maintain min 5% of integrated TVL." },
+    { name:"Protection Reserve", key:"protection", pct:"60%", color:"#00ff88", icon:"🛡️", desc:"Testnet reserve accounting for the earlier SFI claim route. Direct USDT claim settlement is planned but not deployed. Reserve targets do not guarantee a payout." },
     { name:"Operational Pool",   key:"operational",pct:"15%", color:"#00d4ff", icon:"⚙️", desc:"Funds team operations, infrastructure costs, legal compliance, and day-to-day protocol management." },
     { name:"Yield Vault",        key:"yield",      pct:"10%", color:"#ffd700", icon:"📈", desc:"Accounting allocation for future yield strategies. No live Aave or Compound deployment is shown." },
     { name:"Ecosystem Pool",     key:"ecosystem",  pct:"10%", color:"#a855f7", icon:"🌱", desc:"Community grants, strategic partnerships, growth initiatives, and ecosystem development." },
@@ -722,7 +722,7 @@ function ClaimsTab() {
         {[{
           title:"Protected transfer smoke test", detail:"Recipient received 999,000 units; PremiumCollector accrued 1,000 units; coverage receipt count increased by one.", link:"https://testnet.bscscan.com/tx/0xec1f46d38f7dcec9a914856b5399f5913611c53a629009e00d7a78c103b2115d", color:"#00ff88"
         },{
-          title:"Two-monitor claim test", detail:"Claim 2 completed with the two configured monitor signatures; recipient received 999,000 SFI and the coverage receipt was consumed.", link:`https://testnet.bscscan.com/address/${CONTRACTS.claimEngine}#code`, color:"#ffd700"
+          title:"Earlier SFI claim test", detail:"An earlier testnet claim completed with two configured monitor signatures; the recipient received 999,000 SFI. This did not test a direct USDT payout.", link:`https://testnet.bscscan.com/address/${CONTRACTS.claimEngine}#code`, color:"#ffd700"
         },{
           title:"Local invariant and security suites", detail:"Deterministic claim cycles, proportional distribution, rounding dust, emergency withdrawal limits, and malicious-token re-entry tests passed.", link:"https://testnet.bscscan.com/address/0x38d9d2731B3D7856482d79D1095483698974d804#code", color:"#a855f7"
         }].map((e,i)=>(
@@ -760,59 +760,7 @@ function ClaimsTab() {
 // MY PROTECTION TAB
 // ═══════════════════════════════════════════════════════════
 function MyProtectionTab({ wallet, notify, connectWallet }) {
-  const [sfiBalance, setSfiBalance] = useState(null);
-  const [loading, setLoading] = useState(false);
-  const [redeemAmount, setRedeemAmount] = useState("");
-  const [redeemLoading, setRedeemLoading] = useState(false);
-  const [claimHistory, setClaimHistory] = useState([]);
   const [activeSection, setActiveSection] = useState("overview");
-
-
-  useEffect(() => {
-    if (wallet) fetchSFIBalance();
-  }, [wallet]);
-
-  const fetchSFIBalance = async () => {
-    setLoading(true);
-    try {
-      // balanceOf(address) selector = 0x70a08231
-      const paddedAddr = wallet.slice(2).padStart(64, "0");
-      const data = await window.ethereum.request({
-        method: "eth_call",
-        params: [{ to: CONTRACTS.sfi, data: "0x70a08231" + paddedAddr }, "latest"]
-      });
-      const bal = parseInt(data, 16) / 1e6;
-      setSfiBalance(bal.toFixed(6));
-      // The connected wallet balance is live. Claim history is intentionally
-      // not fabricated here; it will be populated once an indexed event feed
-      // is connected to ClaimStore.
-      setClaimHistory([]);
-      notify("Protection data loaded");
-    } catch (e) {
-      setSfiBalance("0.000000");
-      notify("Connect wallet to load your live protection data.", "#ffd700");
-    }
-    setLoading(false);
-  };
-
-  const handleRedeem = async () => {
-    if (!wallet) { notify("Connect wallet first", "#ffd700"); return; }
-    if (!redeemAmount || parseFloat(redeemAmount) <= 0) { notify("Enter amount to redeem", "#ff4444"); return; }
-    setRedeemLoading(true);
-    try {
-      const amount = Math.floor(parseFloat(redeemAmount) * 1e6);
-      // redeem(uint256) selector = 0xdb006a75
-      const data = "0xdb006a75" + amount.toString(16).padStart(64, "0");
-      const tx = await window.ethereum.request({
-        method: "eth_sendTransaction",
-        params: [{ from: wallet, to: CONTRACTS.sfi, data, gas: "0x30D40" }]
-      });
-      notify(`Redeem submitted! TX: ${tx.slice(0,10)}...`);
-      setRedeemAmount("");
-      setTimeout(fetchSFIBalance, 5000);
-    } catch (e) { notify(e.message?.slice(0, 60) || "Redeem failed", "#ff4444"); }
-    setRedeemLoading(false);
-  };
 
   if (!wallet) return (
     <div style={{ animation: "fadeUp 0.4s ease" }}>
@@ -820,13 +768,13 @@ function MyProtectionTab({ wallet, notify, connectWallet }) {
         <div style={{ fontSize: 56, marginBottom: 16 }}>🛡️</div>
         <h2 style={{ fontSize: 22, color: "#f1f5f9", marginBottom: 8 }}>Your Protection Dashboard</h2>
         <p style={{ color: "#475569", marginBottom: 8, lineHeight: 1.8 }}>
-          Connect a BSC Testnet wallet to inspect its SFI balance. Partner-token
-          holdings and claim history need a live receipt and claims indexer.
+          Direct USDT claim settlement is the planned recovery route. It is not live yet.
+          Wallet-specific coverage and claim history still need a receipt and claims indexer.
         </p>
         <p style={{ color: "#475569", fontSize: 13, marginBottom: 28 }}>
           Protection applies when a partner token uses the explicit SafeFi protected-transfer route. Ordinary transfers remain ordinary.
         </p>
-        <Btn onClick={connectWallet} color="#00d4ff">Connect Wallet to Check Protection</Btn>
+        <Btn onClick={connectWallet} color="#00d4ff">Connect Testnet Wallet</Btn>
       </Card>
 
       {/* How protection works — visible without wallet */}
@@ -838,8 +786,8 @@ function MyProtectionTab({ wallet, notify, connectWallet }) {
               { step: "01", title: "Use the Protected Route", desc: "A partner opts into SafeFi’s router; the premium is explicit and the token itself does not need to change.", color: "#00d4ff", icon: "💳" },
               { step: "02", title: "Incident Evidence", desc: "A future monitored incident process would collect and assess evidence. Automated public monitoring is not live.", color: "#ffd700", icon: "🔍" },
               { step: "03", title: "Claim Assessment", desc: "In a future public process, authorized monitors would assess loss evidence and coverage. Public claims intake is not live.", color: "#a855f7", icon: "📋" },
-              { step: "04", title: "Testnet Claim Path", desc: "The configured testnet claim path checks monitor quorum, oracle data, eligibility, and coverage evidence before a payout.", color: "#00ff88", icon: "🪙" },
-              { step: "05", title: "Testnet Redemption", desc: "A holder can request testnet redemption when the SFI contract is unpaused and has sufficient test reserves.", color: "#ff6b35", icon: "💰" },
+              { step: "04", title: "USDT Settlement", desc: "The planned claim route would pay approved claims directly in USDT on a specified network. This route is not deployed yet.", color: "#00ff88", icon: "🪙" },
+              { step: "05", title: "Payout Tracking", desc: "A future claim record would show the payout transaction, settlement status, and any exception requiring review.", color: "#ff6b35", icon: "💰" },
             ].map((s, i) => (
               <div key={i} style={{ background: "#070d1a", border: `1px solid ${s.color}18`, borderRadius: 14, padding: 20, position: "relative" }}>
                 <div style={{ fontSize: 11, color: s.color, fontFamily: "monospace", fontWeight: 700, marginBottom: 8, letterSpacing: "0.1em" }}>STEP {s.step}</div>
@@ -863,7 +811,6 @@ function MyProtectionTab({ wallet, notify, connectWallet }) {
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
           <PulseDot color="#00ff88" />
           <span style={{ color: "#475569", fontSize: 14, fontFamily: "monospace" }}>{truncate(wallet)}</span>
-          {loading && <span style={{ color: "#475569", fontSize: 12 }}>Loading...</span>}
         </div>
       </div>
 
@@ -871,9 +818,9 @@ function MyProtectionTab({ wallet, notify, connectWallet }) {
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 16, marginBottom: 28 }}>
         <div style={{ background: "linear-gradient(135deg,#0f172a,#1e293b)", border: "1px solid rgba(0,255,136,0.2)", borderRadius: 16, padding: "22px 24px", position: "relative", overflow: "hidden" }}>
           <div style={{ position: "absolute", top: -20, right: -20, width: 80, height: 80, borderRadius: "50%", background: "radial-gradient(circle,rgba(0,255,136,0.15),transparent 70%)" }} />
-          <div style={{ fontSize: 11, color: "#475569", textTransform: "uppercase", letterSpacing: "0.1em", marginBottom: 6 }}>SFI Balance</div>
-          <div style={{ fontSize: 28, fontWeight: 700, color: "#00ff88", fontFamily: "monospace" }}>{sfiBalance ?? "—"}</div>
-          <div style={{ fontSize: 12, color: "#475569", marginTop: 4 }}>≈ ${sfiBalance ?? "0"} USDC</div>
+          <div style={{ fontSize: 11, color: "#475569", textTransform: "uppercase", letterSpacing: "0.1em", marginBottom: 6 }}>Planned claim settlement</div>
+          <div style={{ fontSize: 28, fontWeight: 700, color: "#00ff88", fontFamily: "monospace" }}>USDT</div>
+          <div style={{ fontSize: 12, color: "#475569", marginTop: 4 }}>Direct USDT payouts are not live</div>
           <div style={{ position: "absolute", bottom: 0, left: 0, right: 0, height: 2, background: "linear-gradient(90deg,transparent,#00ff88,transparent)" }} />
         </div>
         <div style={{ background: "linear-gradient(135deg,#0f172a,#1e293b)", border: "1px solid rgba(0,212,255,0.2)", borderRadius: 16, padding: "22px 24px", position: "relative", overflow: "hidden" }}>
@@ -898,14 +845,14 @@ function MyProtectionTab({ wallet, notify, connectWallet }) {
 
       {/* Section tabs */}
       <div style={{ display: "flex", gap: 4, marginBottom: 24, borderBottom: "1px solid rgba(255,255,255,0.05)", paddingBottom: 0 }}>
-        {["overview", "redeem", "history"].map(s => (
+        {["overview", "history"].map(s => (
           <button key={s} onClick={() => setActiveSection(s)} style={{
             background: activeSection === s ? "rgba(0,212,255,0.08)" : "transparent",
             border: "none", borderBottom: activeSection === s ? "2px solid #00d4ff" : "2px solid transparent",
             color: activeSection === s ? "#00d4ff" : "#475569",
             padding: "10px 20px", cursor: "pointer", fontFamily: "inherit",
             fontSize: 13, fontWeight: 600, textTransform: "capitalize", transition: "all 0.2s"
-          }}>{s === "overview" ? "My Tokens" : s === "redeem" ? "Redeem SFI" : "Claim History"}</button>
+          }}>{s === "overview" ? "My Tokens" : "Claim History"}</button>
         ))}
       </div>
 
@@ -923,90 +870,16 @@ function MyProtectionTab({ wallet, notify, connectWallet }) {
         </div>
       )}
 
-      {/* Redeem SFI */}
-      {activeSection === "redeem" && (
-        <div style={{ animation: "fadeUp 0.3s ease", maxWidth: 480 }}>
-          <Card accent="#00ff88">
-            <CardTitle sub="Swap your SFI compensation tokens back to USDC">Redeem SFI Tokens</CardTitle>
-
-            {/* SFI balance display */}
-            <div style={{ background: "#070d1a", border: "1px solid rgba(0,255,136,0.15)", borderRadius: 14, padding: 20, marginBottom: 20, textAlign: "center" }}>
-              <div style={{ fontSize: 12, color: "#475569", marginBottom: 6, textTransform: "uppercase", letterSpacing: "0.1em" }}>Available SFI Balance</div>
-              <div style={{ fontSize: 36, fontWeight: 800, color: "#00ff88", fontFamily: "monospace" }}>{sfiBalance ?? "0.00"}</div>
-              <div style={{ fontSize: 13, color: "#475569", marginTop: 4 }}>1 SFI = 1 USDC always</div>
-            </div>
-
-            <div style={{ marginBottom: 16 }}>
-              <label style={{ display: "block", fontSize: 12, color: "#64748b", letterSpacing: "0.08em", textTransform: "uppercase", marginBottom: 6 }}>Amount to Redeem</label>
-              <div style={{ display: "flex", gap: 8 }}>
-                <input
-                  type="number"
-                  value={redeemAmount}
-                  onChange={e => setRedeemAmount(e.target.value)}
-                  placeholder="0.00"
-                  style={{ flex: 1, background: "#070d1a", border: "1px solid #1e293b", borderRadius: 10, padding: "11px 14px", color: "#e2e8f0", fontSize: 16, fontFamily: "DM Mono, monospace", outline: "none" }}
-                  onFocus={e => e.target.style.borderColor = "#00ff88"}
-                  onBlur={e => e.target.style.borderColor = "#1e293b"}
-                />
-                <button onClick={() => setRedeemAmount(sfiBalance ?? "0")} style={{ background: "rgba(0,255,136,0.1)", border: "1px solid rgba(0,255,136,0.2)", borderRadius: 10, padding: "0 16px", color: "#00ff88", fontWeight: 600, fontSize: 13, cursor: "pointer", fontFamily: "inherit" }}>MAX</button>
-              </div>
-            </div>
-
-            {redeemAmount && (
-              <div style={{ background: "#070d1a", border: "1px solid #1e293b", borderRadius: 12, padding: 14, marginBottom: 16 }}>
-                <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13 }}>
-                  <span style={{ color: "#475569" }}>You pay</span>
-                  <span style={{ color: "#e2e8f0", fontFamily: "monospace" }}>{redeemAmount} SFI</span>
-                </div>
-                <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13, marginTop: 8 }}>
-                  <span style={{ color: "#475569" }}>You receive</span>
-                  <span style={{ color: "#00ff88", fontFamily: "monospace", fontWeight: 600 }}>{redeemAmount} USDC</span>
-                </div>
-                <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, marginTop: 8 }}>
-                  <span style={{ color: "#475569" }}>Rate</span>
-                  <span style={{ color: "#475569" }}>1:1 guaranteed</span>
-                </div>
-              </div>
-            )}
-
-            <Btn onClick={handleRedeem} color="#00ff88" loading={redeemLoading} disabled={!redeemAmount || parseFloat(redeemAmount) <= 0} full>
-              Redeem {redeemAmount ? `${redeemAmount} SFI → ${redeemAmount} USDC` : "SFI for USDC"}
-            </Btn>
-
-            <div style={{ marginTop: 16, fontSize: 12, color: "#334155", textAlign: "center" }}>
-              SFI tokens are minted 1:1 with USDC. Redemption is instant and guaranteed at all times.
-            </div>
-          </Card>
-        </div>
-      )}
-
       {/* Claim History */}
       {activeSection === "history" && (
         <div style={{ animation: "fadeUp 0.3s ease" }}>
           <Card accent="#a855f7">
-            <CardTitle sub="All SafeFi payouts received to your wallet">Claim History</CardTitle>
-            {claimHistory.length === 0 ? (
+            <CardTitle sub="Wallet-specific claim records require a verified event index">Claim History</CardTitle>
               <div style={{ textAlign: "center", padding: "40px 0" }}>
                 <div style={{ fontSize: 40, marginBottom: 12 }}>🛡️</div>
                 <div style={{ color: "#475569", fontSize: 14 }}>Claim history is not connected yet</div>
-                <div style={{ color: "#334155", fontSize: 12, marginTop: 6 }}>This page cannot verify wallet-specific claims or promise an automatic payout.</div>
+                <div style={{ color: "#334155", fontSize: 12, marginTop: 6 }}>The planned settlement asset is USDT. No live USDT claim payout or wallet-specific claim index is available.</div>
               </div>
-            ) : claimHistory.map((c, i) => (
-              <div key={i} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "16px 0", borderBottom: i < claimHistory.length - 1 ? "1px solid rgba(255,255,255,0.04)" : "none" }}>
-                <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-                  <div style={{ width: 36, height: 36, borderRadius: 10, background: "rgba(0,255,136,0.1)", border: "1px solid rgba(0,255,136,0.2)", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 16 }}>🪙</div>
-                  <div>
-                    <div style={{ fontWeight: 600, color: "#e2e8f0", fontSize: 14 }}>Claim #{c.id} — {c.event}</div>
-                    <div style={{ fontSize: 11, color: "#475569", fontFamily: "monospace" }}>{c.txHash}</div>
-                  </div>
-                </div>
-                <div style={{ textAlign: "right" }}>
-                  <div style={{ fontFamily: "monospace", fontSize: 15, fontWeight: 700, color: "#00ff88" }}>+{c.amount} SFI</div>
-                  <div style={{ fontSize: 11, color: "#475569" }}>{c.date}</div>
-                </div>
-                <span style={{ marginLeft: 16, fontSize: 11, color: "#00ff88", background: "#00ff8811", padding: "3px 10px", borderRadius: 20 }}>{c.status}</span>
-              </div>
-            ))}
           </Card>
         </div>
       )}
@@ -1064,7 +937,7 @@ function VerificationCentre({ wallet }) {
 function RecoveryCentre() {
   return <div style={{ animation:"fadeUp 0.4s ease" }}>
     <h1 style={{ fontSize:30, color:"#f1f5f9", marginBottom:8 }}>Recovery Centre</h1>
-    <p style={{ color:"#94a3b8", lineHeight:1.7, marginBottom:22 }}>This is the testnet recovery information area. Public incident intake, automated eligibility decisions, and customer payouts are not live.</p>
+    <p style={{ color:"#94a3b8", lineHeight:1.7, marginBottom:22 }}>SafeFi’s planned recovery payout is direct USDT on a specified network. This is a testnet information area: USDT settlement, public incident intake, automated eligibility decisions, and customer payouts are not live.</p>
     <div style={{ display:"grid", gridTemplateColumns:"repeat(auto-fit,minmax(260px,1fr))", gap:16 }}>
       <Card accent="#ff6b35"><h2 style={{ color:"#e2e8f0", fontSize:17, marginBottom:10 }}>If an incident occurs</h2><p style={{ color:"#94a3b8", fontSize:13, lineHeight:1.7 }}>Keep your transaction hash, wallet address, token address, and a description of what happened. Never share a seed phrase or private key. Do not treat this page as a claim submission.</p></Card>
       <Card accent="#ffd700"><h2 style={{ color:"#e2e8f0", fontSize:17, marginBottom:10 }}>What is required for a claim</h2><p style={{ color:"#94a3b8", fontSize:13, lineHeight:1.7 }}>A qualifying incident would need governed monitoring, oracle checks, eligibility review, valid coverage evidence, and available reserves. The prior two-monitor claim was a testnet validation, not a live public service.</p></Card>
@@ -1445,7 +1318,7 @@ const PARTNERS = [
 // ═══════════════════════════════════════════════════════════
 function ContractsTab() {
   const contracts = [
-    { num:"01", name:"SafeFiSFI", label:"SFI Stablecoin", desc:"1 SFI = 1 USDC accounting target. Minted only for approved claims and backed by reserve accounting.", addr:CONTRACTS.sfi, color:"#ffd700" },
+    { num:"01", name:"SafeFiSFI", label:"Legacy testnet SFI", desc:"Earlier testnet claim token. This deployed contract does not pay USDT; direct USDT settlement requires a new implementation and testing.", addr:CONTRACTS.sfi, color:"#ffd700" },
     { num:"02", name:"SafeFiTeamAccountability", label:"TAD Registry", desc:"Testnet accountability registry for project status and culprit enforcement.", addr:CONTRACTS.tad, color:"#ff6b35" },
     { num:"03", name:"SafeFiPremiumPool", label:"Premium Pool", desc:"Receives approved premiums and maintains the protection, operational, yield, ecosystem, and recovery ledgers.", addr:CONTRACTS.premiumPool, color:"#00ff88" },
     { num:"04", name:"SafeFiProtectedTransferRouter", label:"Protected Transfer Router", desc:"Optional route for existing BEP-20 tokens. Charges the explicit premium and records coverage.", addr:CONTRACTS.protectedTransferRouter, color:"#00d4ff" },
