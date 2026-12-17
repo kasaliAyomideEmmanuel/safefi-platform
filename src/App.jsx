@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from "react";
 import ClaimTracker from "./ClaimTracker.jsx";
 import ClaimForm from "./ClaimForm.jsx";
+import AdminDashboard from "./AdminDashboard.jsx";
 import { pilot } from "./claim-index.mjs";
 
 const BSC_TESTNET = {
@@ -327,13 +328,14 @@ function Steps({ steps, current }) {
 // ═══════════════════════════════════════════════════════════
 export default function SafeFiApp() {
   const readPage = () => {
+    if (window.location.hash === "#admin") return {tab:"admin"};
     const match = /^#(claims|submit-claim)(?:\/(0x[0-9a-f]{64}))?$/i.exec(window.location.hash);
     return match ? {tab:match[1].toLowerCase(), purchase:match[2]?.toLowerCase()} :
       {tab:window.location.hash === "#protection" ? "protect" : "overview"};
   };
   const [{tab, purchase}, setPage] = useState(readPage);
   const goTo = (next, hash) => {
-    const path = ["claims","submit-claim"].includes(next) ? "#"+next+(hash ? "/"+hash : "") : next === "protect" ? "#protection" : "";
+    const path = ["claims","submit-claim","admin"].includes(next) ? "#"+next+(hash ? "/"+hash : "") : next === "protect" ? "#protection" : "";
     if (window.location.hash !== path) {
       window.history.pushState(null, "", window.location.pathname + window.location.search + path);
     }
@@ -528,11 +530,13 @@ export default function SafeFiApp() {
         {tab==="notices"   && <NotificationsCentre items={noticeLog} />}
         {tab==="partner"   && <PartnerTab wallet={wallet} notify={notify} connectWallet={connectWallet} />}
         {tab==="contracts" && <ContractsTab />}
+        {tab==="admin" && <AdminDashboard key={wallet || "locked"} wallet={wallet} connect={connectWallet} connecting={connectingWallet}
+          getProvider={getInjectedProvider} ensureNetwork={ensureBscTestnet} />}
       </main>
 
       <footer style={{ borderTop:"1px solid rgba(255,255,255,0.04)", padding:"18px 28px", display:"flex", justifyContent:"space-between", color:"#334155", fontSize:12, position:"relative", zIndex:1 }}>
         <span>SafeFi Tech Solutions Ltd © 2026 | Kasali Ayomide Emmanuel</span>
-        <span style={{ fontFamily:"monospace" }}>v1.0.0</span>
+        <a href="#admin" onClick={e=>{if(!e.ctrlKey && !e.metaKey){e.preventDefault();goTo("admin");}}} style={{color:"#93b2c7",whiteSpace:"nowrap",marginLeft:12}}>Admin dashboard</a>
       </footer>
     </div>
   );

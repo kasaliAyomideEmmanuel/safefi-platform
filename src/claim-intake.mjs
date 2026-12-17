@@ -10,9 +10,10 @@ export async function lookupReceipt(saved, coverageId, now) {
     throw new ReportError("The testnet index is catching up. Please retry in a minute.",503);
   const row=groupReceipts(next.logs).find(r=>r.id===coverageId);
   if(!row) throw new ReportError("No finalized purchase found. Refresh the tracker and check your receipt.",409);
-  try { await verifyRows([row],next.block,rpcClient(readEndpoint)); }
-  catch { await verifyRows([row],next.block,rpcClient(logEndpoint)); }
-  return {row,block:next.block,time:next.time};
+  let paused;
+  try { paused=await verifyRows([row],next.block,rpcClient(readEndpoint)); }
+  catch { paused=await verifyRows([row],next.block,rpcClient(logEndpoint)); }
+  return {row,block:next.block,time:next.time,paused};
 }
 
 const respond=(status,body)=>Response.json(body,{status,headers:{"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"}});

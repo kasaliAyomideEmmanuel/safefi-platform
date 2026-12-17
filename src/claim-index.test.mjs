@@ -151,6 +151,121 @@ test("wrong wallet, edited evidence, replay on another domain and expired signat
   assert.equal(env.records.size,0);
 });
 
+import { handleAdmin } from "./admin-service.mjs";
+import { guardian, handoff, sessionTTL, signInMessage } from "./admin-policy.mjs";
+function memoryStore() {
+  const data=new Map();
+  return {
+    data,
+    async get(k){return data.get(k)?.data??null;},
+    async getWithMetadata(k){return data.get(k)??null;},
+    async list(){return {blobs:[...data.keys()].map(key=>({key}))};},
+    async setJSON(k,value,opts={}) {
+      if((opts.onlyIfNew && data.has(k)) || (opts.onlyIfMatch && opts.onlyIfMatch!==data.get(k)?.etag)) return {modified:false};
+      data.set(k,{data:structuredClone(value),etag:String(Number(data.get(k)?.etag||0)+1)});
+      return {modified:true};
+    }
+  };
+}
+async function setupAdmin(wallet=Wallet.createRandom()) {
+  const env={origin,now:at,admin:wallet.address,sessions:memoryStore(),reports:memoryStore(),reviews:memoryStore(),
+    lookup:async()=>({row:openRow,time:at,block:checkpoint.block,paused:false})};
+  assert.equal((await post(await signed(),{...env,store:env.reports})).status,201);
+  const send=(action,fields={},token="",cookie="",source=origin)=>handleAdmin(new Request(origin+"/.netlify/functions/claim-admin",
+    {method:"POST",headers:{origin:source,"Content-Type":"application/json",authorization:"Bearer "+token,cookie},
+    body:JSON.stringify({...fields,action})}),env);
+  const req=await send("challenge"),cookie=req.headers.get("set-cookie").split(";")[0];
+  assert.match(req.headers.get("set-cookie"),/Secure; HttpOnly; SameSite=Strict/);
+  const challenge=await req.json();
+  const signature=await wallet.signMessage(signInMessage(origin,wallet.address,challenge.nonce,challenge.issued));
+  const login=async(fields={},c=cookie)=>send("login",{...challenge,signature,...fields},"",c);
+  const {token}=await (await login()).json();
+  const ask=(action,fields={})=>send(action,fields,token);
+  const change=(revision,to,fields={})=>ask("review",{coverageId:openRow.id,revision,to,note:"Test-only review reason",...fields});
+  return {env,ask,change,send,token,login,challenge};
+}
+test("admin APIs protect every private operation, reject cross-site requests and use no-store",async()=>{
+  const {env,send,token,ask}=await setupAdmin();
+  assert.equal((await handleAdmin(new Request(origin),env)).status,405);
+  for(const action of ["detail","review","queue","logout"]) {
+    const r=await send(action,{admin:guardian,coverageId:openRow.id});
+    assert.equal(r.status,401);assert.match(r.headers.get("cache-control"),/no-store/);
+    assert.doesNotMatch(await r.text(),/TestUSDC|mock purchase|0x/);
+    assert.equal((await send(action,{},token,"","https://example.org")).status,403);
+  }
+  assert.equal((await ask("delete")).status,400);
+  assert.equal((await send("queue",{},token.slice(0,-5)+"zzzzz")).status,401);
+});
+test("one-use guardian login rejects wrong signatures, browser mismatch, expiry and revoked sessions",async()=>{
+  const {login,ask,env,challenge}=await setupAdmin();
+  assert.equal((await login()).status,401);
+  assert.equal((await login({},"")).status,401);
+  const attacker=Wallet.createRandom();
+  const other=await setupAdmin(attacker);
+  other.env.admin=guardian;
+  assert.equal((await other.ask("queue")).status,401);
+  other.env.sessions.data.clear();
+  assert.equal((await other.login({signature:await attacker.signMessage(signInMessage(origin,guardian,other.challenge.nonce,other.challenge.issued))})).status,401);
+  env.sessions.data.clear();
+  assert.equal((await login({issued:challenge.issued+1})).status,401);
+  env.now=at+181;
+  assert.equal((await login()).status,401);
+  assert.equal((await ask("queue")).status,401);
+  const expired=await setupAdmin();
+  expired.env.now+=sessionTTL;
+  assert.equal((await expired.ask("detail",{coverageId:openRow.id})).status,401);
+  const signedIn=await setupAdmin();
+  assert.equal((await signedIn.ask("logout")).status,200);
+  assert.equal((await signedIn.ask("queue")).status,401);
+});
+test("admin reviews preserve original claims, keep notes private and identify each change",async()=>{
+  const {env,ask,change}=await setupAdmin();
+  const original=JSON.stringify([...env.reports.data]);
+  const q=await (await ask("queue")).json();
+  assert.equal(q.rows.length,1);assert.equal(q.rows[0].status,"received");
+  assert.equal(q.rows[0].reference,reference(openRow.id));
+  assert.doesNotMatch(JSON.stringify(q),/signature|description|evidence|mock purchase/);
+  const detail=await (await ask("detail",{coverageId:openRow.id})).json();
+  assert.equal(detail.report.description,details.description);
+  assert.equal((await ask("detail",{coverageId:"../test"})).status,400);
+  assert.equal((await change(0,"ready")).status,400);
+  assert.equal((await change(0,"review",{note:""})).status,400);
+  const concurrent=await Promise.all([change(0,"review"),change(0,"review")]);
+  assert.deepEqual(concurrent.map(x=>x.status).sort(),[200,409]);
+  assert.equal((await change(0,"received")).status,409);
+  assert.equal((await change(1,"evidence")).status,200);
+  assert.equal((await change(2,"review")).status,200);
+  assert.equal((await change(3,"ready",{amount:"5"})).status,400);
+  const ready=await (await change(3,"ready",{amount:"1.1",actor:other})).json();
+  assert.equal(ready.history[3].actor,env.admin);assert.equal(ready.history[3].from,"review");
+  assert.equal(ready.history[3].to,"ready");assert.equal(ready.history[3].amount,"1.1");
+  assert.equal(ready.history[3].at,new Date(at*1000).toISOString());
+  const packet=handoff(ready.report,ready.history[3].amount);
+  assert.equal(packet.amount,"1100000");assert.equal(packet.recipient,recipient.address);
+  assert.doesNotMatch(JSON.stringify(packet),/description|evidence|mock purchase|signature|review reason/);
+  assert.equal((await change(4,"ready",{amount:"9"})).status,200);
+  assert.equal((await change(5,"closed")).status,200);
+  assert.equal((await change(6,"review")).status,200);
+  assert.equal(JSON.stringify([...env.reports.data]),original);
+});
+test("self-recommendation, stale claims, damaged signatures and offline storage fail closed",async()=>{
+  const own=await setupAdmin(recipient);
+  assert.equal((await own.change(0,"review")).status,200);
+  assert.equal((await own.change(1,"ready",{amount:"1"})).status,403);
+  const {env,ask,change}=await setupAdmin();
+  await change(0,"review");
+  env.lookup=async()=>({row:openRow,time:at,paused:true});
+  assert.equal((await change(1,"ready",{amount:"1"})).status,409);
+  for (const mod of [{payout:{}},{claims:[{}]},{purchase:{...openRow.purchase,time:at-windowSeconds-5}}]){
+    env.lookup=async()=>({row:{...openRow,...mod},time:at,paused:false});
+    assert.equal((await change(1,"ready",{amount:"1"})).status,409);
+  }
+  env.reviews.setJSON=async()=>{throw Error("private data");};
+  assert.equal((await change(1,"closed")).status,503);
+  [...env.reports.data.values()][0].data.report.loss="1.0";
+  assert.equal((await ask("queue")).status,503);
+});
+
 test("the final purchase determines recipient, amount, time, identity and settlement status",async()=>{
   const env=environment(),body=await signed();
   for(const row of [{...openRow,recipient:other},{...openRow,id:latest.id},{...openRow,payout:latest.payout},
