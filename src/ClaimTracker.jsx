@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
 import { formatUnits, getAddress } from "ethers";
 import { advance, checkpoint, groupReceipts, logEndpoint, pilot, readEndpoint, rpcClient, verifyRows, walletView } from "./claim-index.mjs";
+import { savedReport } from "./claim-request.mjs";
 import "./ClaimTracker.css";
 
 const explorer = "https://testnet.bscscan.com";
-const statuses = {paid:"Paid", pending:"Awaiting approval", none:"No claim", expired:"Window closed"};
+const statuses = {paid:"Paid", pending:"Awaiting approval", none:"No approvals", expired:"Window closed"};
 const short = value => value.slice(0,8) + "…" + value.slice(-6);
 const date = time => new Date(time*1000).toLocaleString(undefined,{
   day:"numeric",month:"short",year:"numeric",hour:"2-digit",minute:"2-digit",
@@ -65,7 +66,7 @@ async function startingPoint(signal) {
   return checkpoint;
 }
 
-function useTracker() {
+export function useTracker() {
   const [data,setData]=useState(null);
   const [busy,setBusy]=useState(true);
   const [error,setError]=useState(false);
@@ -111,7 +112,8 @@ function useTracker() {
   return {data,busy,error,refresh:()=>setRevision(n=>n+1)};
 }
 
-function Receipt({row,expanded,toggle}) {
+function Receipt({row,expanded,toggle,onReport}) {
+  const submitted=expanded && savedReport(row);
   const {purchase,claims,payout,status}=row;
   const approvalCount=Math.max(0,...claims.map(c=>c.approvals.length));
   return <article className="ct-record">
@@ -155,11 +157,13 @@ function Receipt({row,expanded,toggle}) {
         </div>
       </div>
       <CopyId label="Coverage ID" value={row.id}/>
+      {status==="none" && <div className="cf-receipt">{submitted ? <p>Submitted for review · {submitted.reference} · Saved on this device</p> : <>
+        <p>Only the recipient wallet can sign a report.</p><button className="cf-start" onClick={()=>onReport(purchase.hash)}>Submit a claim →</button></>}</div>}
     </div>
   </article>;
 }
 
-export default function ClaimTracker({wallet,connectWallet,connecting,onBuy,personal,purchaseHash,onConnect}) {
+export default function ClaimTracker({wallet,connectWallet,connecting,onBuy,personal,purchaseHash,onConnect,onReport}) {
   const {data,busy,error,refresh}=useTracker();
   const [scope,setScope]=useState(wallet && personal?"wallet":"all");
   const [address,setAddress]=useState("");
@@ -193,7 +197,10 @@ export default function ClaimTracker({wallet,connectWallet,connecting,onBuy,pers
     <div className="ct-top">
       <div><h1>{personal ? <>My <span>protection</span></> : <>Claim <span>tracker</span></>}</h1>
         <p>Follow protected purchases, monitor approvals and recovery payments on BSC Testnet.</p></div>
-      <button className="ct-btn" onClick={refresh} disabled={busy}><Icon name="refresh" size={16}/>{busy?"Checking…":"Refresh"}</button>
+      <div className="cf-launch">
+        <button className="ct-btn" onClick={refresh} disabled={busy}><Icon name="refresh" size={16}/>{busy?"Checking…":"Refresh"}</button>
+        <button className="cf-start" onClick={()=>onReport()}>Submit a claim →</button>
+      </div>
     </div>
 
     <div className="ct-controls">
@@ -237,7 +244,7 @@ export default function ClaimTracker({wallet,connectWallet,connecting,onBuy,pers
       {!data ? <p className="ct-empty">Loading receipts and approvals…</p> :
         filtered.length ? <>
           <div className="ct-labels" aria-hidden="true"><span>Purchase</span><span>Premium</span><span>Approvals</span><span>Recovery</span><span>Status</span><span/></div>
-          {filtered.slice(0,limit).map(row=><Receipt row={row} key={row.id} expanded={open===row.id || open===row.purchase.hash}
+          {filtered.slice(0,limit).map(row=><Receipt row={row} key={row.id} onReport={onReport} expanded={open===row.id || open===row.purchase.hash}
             toggle={()=>setOpen(open===row.id || open===row.purchase.hash?null:row.id)}/>)}
           {filtered.length>limit && <button className="ct-link ct-more" onClick={()=>setLimit(n=>n+10)}>Show more purchases</button>}
         </> : <div className="ct-empty">
@@ -247,7 +254,7 @@ export default function ClaimTracker({wallet,connectWallet,connecting,onBuy,pers
         </div>}
     </div>
     <div className="ct-foot">
-      <p><b>Testnet only.</b> Two monitors must approve each payment. A receipt alone does not guarantee a payout. Mock tokens have no cash value. Public claim submission is unavailable.</p>
+      <p><b>Testnet only.</b> Two monitors must approve each payment. A receipt alone does not guarantee a payout. Mock tokens have no cash value. Reports go to SafeFi privately. This tracker shows on-chain activity only.</p>
       <p>Open a purchase to view its transaction, coverage ID and approval history.</p>
       <p>Updates every 30 seconds while this page is visible. Spending follows the buyer and payments follow the recipient. <ScanLink address={pilot.purchaseCoverageRegistry}>Purchase registry</ScanLink> <ScanLink address={pilot.usdtClaimSettlement}>Settlement contract</ScanLink></p>
     </div>

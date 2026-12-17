@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from "react";
 import ClaimTracker from "./ClaimTracker.jsx";
+import ClaimForm from "./ClaimForm.jsx";
 import { pilot } from "./claim-index.mjs";
 
 const BSC_TESTNET = {
@@ -326,13 +327,13 @@ function Steps({ steps, current }) {
 // ═══════════════════════════════════════════════════════════
 export default function SafeFiApp() {
   const readPage = () => {
-    const match = /^#claims(?:\/(0x[0-9a-f]{64}))?$/i.exec(window.location.hash);
-    return match ? {tab:"claims", purchase:match[1]?.toLowerCase()} :
+    const match = /^#(claims|submit-claim)(?:\/(0x[0-9a-f]{64}))?$/i.exec(window.location.hash);
+    return match ? {tab:match[1].toLowerCase(), purchase:match[2]?.toLowerCase()} :
       {tab:window.location.hash === "#protection" ? "protect" : "overview"};
   };
   const [{tab, purchase}, setPage] = useState(readPage);
   const goTo = (next, hash) => {
-    const path = next === "claims" ? "#claims"+(hash ? "/"+hash : "") : next === "protect" ? "#protection" : "";
+    const path = ["claims","submit-claim"].includes(next) ? "#"+next+(hash ? "/"+hash : "") : next === "protect" ? "#protection" : "";
     if (window.location.hash !== path) {
       window.history.pushState(null, "", window.location.pathname + window.location.search + path);
     }
@@ -500,10 +501,10 @@ export default function SafeFiApp() {
       {/* ── NAV ── */}
       <div className="sf-nav" style={{ display:"flex", gap:2, padding:"0 28px", borderBottom:"1px solid rgba(255,255,255,0.05)", overflowX:"auto", position:"relative", zIndex:1 }}>
         {tabs.map(t=>(
-          <button key={t.id} aria-current={tab===t.id?"page":undefined} onClick={()=>goTo(t.id)} style={{
-            background: tab===t.id ? "rgba(0,212,255,0.08)" : "transparent",
-            border:"none", borderBottom: tab===t.id ? "2px solid #00d4ff" : "2px solid transparent",
-            color: tab===t.id ? "#00d4ff" : "#9bafc6",
+          <button key={t.id} aria-current={(tab==="submit-claim"?"claims":tab)===t.id?"page":undefined} onClick={()=>goTo(t.id)} style={{
+            background: (tab==="submit-claim"?"claims":tab)===t.id ? "rgba(0,212,255,0.08)" : "transparent",
+            border:"none", borderBottom: (tab==="submit-claim"?"claims":tab)===t.id ? "2px solid #00d4ff" : "2px solid transparent",
+            color: (tab==="submit-claim"?"claims":tab)===t.id ? "#00d4ff" : "#9bafc6",
             padding:"12px 18px", cursor:"pointer", fontFamily:"inherit",
             fontSize:13, fontWeight:600, whiteSpace:"nowrap", transition:"all 0.2s"
           }}>{t.label}</button>
@@ -516,11 +517,14 @@ export default function SafeFiApp() {
         {tab==="pools"     && <PoolsTab pools={pools} poolStatus={poolStatus} poolError={poolError} loadingLive={loadingLive} refreshPools={fetchLiveData} />}
         {(tab==="claims" || tab==="protect") && <ClaimTracker key={[tab,wallet,purchase].join(":")} personal={tab==="protect"}
           purchaseHash={purchase} wallet={wallet} connectWallet={connectWallet} connecting={connectingWallet}
-          onBuy={()=>goTo("buy")} onConnect={()=>goTo("protect")} />}
+          onBuy={()=>goTo("buy")} onConnect={()=>goTo("protect")} onReport={hash=>goTo("submit-claim",hash)} />}
+        {tab==="submit-claim" && <ClaimForm key={purchase || "choose"} wallet={wallet} connectWallet={connectWallet} connecting={connectingWallet}
+          getProvider={getInjectedProvider} ensureNetwork={ensureBscTestnet} purchaseHash={purchase}
+          onTrack={hash=>goTo("claims",hash)} onBuy={()=>goTo("buy")} />}
         {tab==="claims" && <details className="ct-evidence"><summary>Testnet evidence and earlier validation results</summary><ClaimsTab onTrack={()=>goTo("protect")} /></details>}
         {tab==="buy"       && <BuyProtectedTab key={wallet || "public"} wallet={wallet} connectWallet={connectWallet} notify={notify} onTrack={hash=>goTo("claims",hash)} />}
         {tab==="verify"    && <VerificationCentre wallet={wallet} />}
-        {tab==="recovery"  && <RecoveryCentre onTrack={()=>goTo("claims")} />}
+        {tab==="recovery"  && <RecoveryCentre onTrack={()=>goTo("claims")} onReport={()=>goTo("submit-claim")} />}
         {tab==="notices"   && <NotificationsCentre items={noticeLog} />}
         {tab==="partner"   && <PartnerTab wallet={wallet} notify={notify} connectWallet={connectWallet} />}
         {tab==="contracts" && <ContractsTab />}
@@ -753,7 +757,7 @@ function ClaimsTab({ onTrack }) {
         },{
           title:"Earlier SFI claim test", detail:"An earlier testnet claim completed with two configured monitor signatures; the recipient received 999,000 SFI. This did not test a direct USDT payout.", link:`https://testnet.bscscan.com/address/${CONTRACTS.claimEngine}#code`, color:"#ffd700"
         },{
-          title:"Direct mock-TestUSDT payout", detail:"Two pilot monitors approved a protected-purchase receipt. The second approval transferred 1 mock TestUSDT to the receipt recipient and marked that receipt used in the pilot contract. This is not real USDT or public claims processing.", link:`https://testnet.bscscan.com/tx/${MOCK_USDT_PAYOUT_TX}`, color:"#00ff88"
+          title:"Direct mock-TestUSDT payout", detail:"Two pilot monitors approved a protected-purchase receipt. The second approval transferred 1 mock TestUSDT to the receipt recipient and marked that receipt used in the pilot contract. The test used mock tokens with no cash value.", link:`https://testnet.bscscan.com/tx/${MOCK_USDT_PAYOUT_TX}`, color:"#00ff88"
         },{
           title:"Local invariant and security suites", detail:"Deterministic claim cycles, proportional distribution, rounding dust, emergency withdrawal limits, and malicious-token re-entry tests passed.", link:"https://testnet.bscscan.com/address/0x38d9d2731B3D7856482d79D1095483698974d804#code", color:"#a855f7"
         }].map((e,i)=>(
@@ -817,7 +821,7 @@ function VerificationCentre({ wallet }) {
     ["Purchase receipt registry", `${base}/address/${CONTRACTS.purchaseCoverageRegistry}`, "Stores purchase receipt data. A recorded receipt is evidence of the route, not a payout guarantee."],
     ["Mock-TestUSDT payout transaction", `${base}/tx/${MOCK_USDT_PAYOUT_TX}`, "Two pilot monitor approvals led to a 1 TestUSDT transfer to the protected-purchase recipient. This token is openly mintable and has no cash value."],
     ["Second TestUSDT payout", `${base}/tx/${SECOND_PAYOUT_TX}`, "The second pilot payment went to the purchasing wallet. That wallet also provided the second approval."],
-    ["Testnet claim settlement", `${base}/address/${CONTRACTS.usdtClaimSettlement}`, "Separate manually approved pilot contract. It has no automatic incident eligibility decision or public claims intake."],
+    ["Testnet claim settlement", `${base}/address/${CONTRACTS.usdtClaimSettlement}`, "Separate manually approved pilot contract. Testnet reports go to SafeFi for review. Only monitors can approve settlement."],
     ["Protected transfer router", `${base}/address/${CONTRACTS.protectedTransferRouter}`, "A separate testnet route for protected transfers."],
   ];
   return <div style={{ animation:"fadeUp 0.4s ease" }}>
@@ -837,14 +841,14 @@ function VerificationCentre({ wallet }) {
   </div>;
 }
 
-function RecoveryCentre({ onTrack }) {
+function RecoveryCentre({ onTrack, onReport }) {
   return <div style={{ animation:"fadeUp 0.4s ease" }}>
     <h1 style={{ fontSize:30, color:"#f1f5f9", marginBottom:8 }}>Recovery Centre</h1>
-    <p style={{ color:"#94a3b8", lineHeight:1.7, marginBottom:22 }}>Each pilot payout requires two matching monitor approvals on BSC Testnet. TestUSDT is openly mintable and has no cash value. Real USDT payments and public claims are unavailable.</p>
+    <p style={{ color:"#94a3b8", lineHeight:1.7, marginBottom:22 }}>Each pilot payout requires two matching monitor approvals on BSC Testnet. TestUSDT is openly mintable and has no cash value. You can submit a testnet claim for review. Real USDT payments are unavailable.</p>
     <div style={{ display:"grid", gridTemplateColumns:"repeat(auto-fit,minmax(260px,1fr))", gap:16 }}>
-      <Card accent="#ff6b35"><h2 style={{ color:"#e2e8f0", fontSize:17, marginBottom:10 }}>If an incident occurs</h2><p style={{ color:"#94a3b8", fontSize:13, lineHeight:1.7 }}>Keep your transaction hash, wallet address, token address, and a description of what happened. Never share a seed phrase or private key. Do not treat this page as a claim submission.</p></Card>
-      <Card accent="#ffd700"><h2 style={{ color:"#e2e8f0", fontSize:17, marginBottom:10 }}>What is required for a claim</h2><p style={{ color:"#94a3b8", fontSize:13, lineHeight:1.7 }}>A qualifying incident would need governed monitoring, oracle checks, eligibility review, valid coverage evidence, and available reserves. The prior two-monitor claim was a testnet validation, not a live public service.</p></Card>
-      <Card accent="#00d4ff"><h2 style={{ color:"#e2e8f0", fontSize:17, marginBottom:10 }}>Current status</h2><p style={{ color:"#94a3b8", fontSize:13, lineHeight:1.7 }}>No public recovery request can be filed here yet. The Recovery Fund is an on-chain accounting category; the mock-TestUSDT pilot was funded separately.</p><a href={`https://testnet.bscscan.com/tx/${MOCK_USDT_PAYOUT_TX}`} target="_blank" rel="noreferrer" style={{ color:"#00d4ff", fontSize:13 }}>View first mock payout ↗</a><br/><button className="sf-track" onClick={onTrack}>Open claim tracker →</button></Card>
+      <Card accent="#ff6b35"><h2 style={{ color:"#e2e8f0", fontSize:17, marginBottom:10 }}>If an incident occurs</h2><p style={{ color:"#94a3b8", fontSize:13, lineHeight:1.7 }}>Choose a protected purchase, describe the incident and sign a message with the recipient wallet. Never share a seed phrase or private key.</p><button className="sf-track" onClick={onReport}>Submit a claim →</button></Card>
+      <Card accent="#ffd700"><h2 style={{ color:"#e2e8f0", fontSize:17, marginBottom:10 }}>What is required for a claim</h2><p style={{ color:"#94a3b8", fontSize:13, lineHeight:1.7 }}>SafeFi reviews the signed report privately. Two monitors must approve the same claim within 30 days of purchase. A submission does not extend the window or guarantee a payment.</p></Card>
+      <Card accent="#00d4ff"><h2 style={{ color:"#e2e8f0", fontSize:17, marginBottom:10 }}>Current status</h2><p style={{ color:"#94a3b8", fontSize:13, lineHeight:1.7 }}>Follow on-chain approvals and payouts in the tracker. The mock-TestUSDT pilot is funded separately from the Recovery Fund.</p><a href={`https://testnet.bscscan.com/tx/${MOCK_USDT_PAYOUT_TX}`} target="_blank" rel="noreferrer" style={{ color:"#00d4ff", fontSize:13 }}>View first mock payout ↗</a><br/><button className="sf-track" onClick={onTrack}>Open claim tracker →</button></Card>
     </div>
   </div>;
 }
@@ -1251,7 +1255,7 @@ function ContractsTab() {
     { num:"16", name:"SafeFiPurchaseCoverageRegistry", label:"Purchase Coverage Registry", desc:"Records coverage receipts for protected purchases on BSC Testnet. Independent audit is pending.", addr:CONTRACTS.purchaseCoverageRegistry, color:"#00ff88" },
     { num:"17", name:"SafeFiProtectedPurchaseRouter", label:"Protected Purchase Router", desc:"Testnet pilot using TestUSDC and a mock DEX route; 0.10% explicit premium. No real liquidity.", addr:CONTRACTS.protectedPurchaseRouter, color:"#00d4ff" },
     { num:"18", name:"TestUSDT", label:"Mock TestUSDT", desc:"Openly mintable six-decimal test token with no monetary value. The pilot uses it for direct test payouts.", addr:CONTRACTS.testUsdt, color:"#64748b" },
-    { num:"19", name:"SafeFiUSDTClaimSettlement", label:"Mock-USDT Claim Pilot", desc:"Separately funded testnet payout contract. Two matching approvals trigger payment to the purchase recipient. No independent audit or public claim service.", addr:CONTRACTS.usdtClaimSettlement, color:"#00ff88" },
+    { num:"19", name:"SafeFiUSDTClaimSettlement", label:"Mock-USDT Claim Pilot", desc:"Separately funded testnet payout contract. Two matching approvals trigger payment to the purchase recipient. Report intake is off-chain. This pilot has no independent audit.", addr:CONTRACTS.usdtClaimSettlement, color:"#00ff88" },
   ];
 
   return (
