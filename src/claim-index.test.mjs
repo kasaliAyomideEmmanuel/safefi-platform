@@ -89,3 +89,99 @@ test("checkpoint advances with no gaps and rejects incomplete history",async()=>
 test("a payment cannot be reported as verified if the contract says coverage is unused",async()=>{
   await assert.rejects(verifyRows([latest],checkpoint.block,simulated().rpc),/Incomplete settlement/);
 });
+
+import { Wallet } from "ethers";
+import { handleReport } from "./claim-intake.mjs";
+import { normalize, reference, statement, types, validateReceipt, windowSeconds } from "./claim-request.mjs";
+
+const origin="https://safefi.net";
+const recipient=Wallet.createRandom();
+const openRow={...rows.find(r=>!r.payout),recipient:recipient.address};
+const details={coverageId:openRow.id,purchaseHash:openRow.purchase.hash,recipient:recipient.address,category:types[0],
+  incidentTime:openRow.purchase.time+120,loss:"1.5",description:"The mock purchase returned fewer test tokens than I expected.",
+  evidence:"https://testnet.bscscan.com/tx/"+openRow.purchase.hash,signedAt:at,agreed:true};
+
+function environment() {
+  const records=new Map();
+  return {now:at,origin,records,
+    lookup:async()=>({row:openRow,block:checkpoint.block,time:at}),
+    store:{
+      async setJSON(k,value,opts) {
+        assert.equal(opts.onlyIfNew,true);
+        if(records.has(k)) return {modified:false};
+        records.set(k,value);
+        return {modified:true};
+      },
+      async get(k){return records.get(k);},
+    }};
+}
+
+async function signed(input=details,signer=recipient) {
+  const report=normalize(input,at);
+  return {report,signature:await signer.signMessage(statement(report,origin))};
+}
+function post(payload,env,source=origin) {
+  return handleReport(new Request(origin+"/.netlify/functions/submit-claim",{method:"POST",
+    headers:{"content-type":"application/json",origin:source},body:JSON.stringify(payload)}),env);
+}
+
+test("a signed report returns a private acknowledgement and concurrent retries do not overwrite it",async()=>{
+  const env=environment(), body=await signed();
+  const responses=await Promise.all([post(body,env),post(body,env)]);
+  assert.deepEqual(responses.map(r=>r.status).sort(),[200,201]);
+  const replies=await Promise.all(responses.map(r=>r.json()));
+  assert.equal(replies[0].reference,reference(openRow.id));
+  assert.equal(replies[1].reference,replies[0].reference);
+  assert.equal(replies[1].receivedAt,replies[0].receivedAt);
+  assert.deepEqual(Object.keys(replies[0]).sort(),["duplicate","receivedAt","reference"]);
+  const retry=await post(await signed({...details,loss:"2"}),env);
+  assert.equal((await retry.json()).duplicate,true);
+  assert.equal(env.records.size,1);
+  assert.equal([...env.records.values()][0].report.loss,"1.5");
+});
+
+test("wrong wallet, edited evidence, replay on another domain and expired signature fail before lookup",async()=>{
+  const env=environment(),body=await signed();
+  env.lookup=async()=>{throw Error("Unexpected chain lookup");};
+  assert.equal((await post(await signed(details,Wallet.createRandom()),env)).status,403);
+  assert.equal((await post({...body,report:{...body.report,evidence:""}},env)).status,403);
+  assert.equal((await post(body,env,"https://example.com")).status,403);
+  assert.equal((await post(body,{...env,origin:"https://safefi-platform.netlify.app"},"https://safefi-platform.netlify.app")).status,403);
+  assert.equal((await post(body,{...env,now:at+601})).status,400);
+  assert.equal(env.records.size,0);
+});
+
+test("the final purchase determines recipient, amount, time, identity and settlement status",async()=>{
+  const env=environment(),body=await signed();
+  for(const row of [{...openRow,recipient:other},{...openRow,id:latest.id},{...openRow,payout:latest.payout},
+    {...openRow,claims:latest.claims},{...openRow,purchase:latest.purchase}]) {
+    const res=await post(body,{...env,lookup:async()=>({row,block:1,time:at})});
+    assert.ok([400,409].includes(res.status));
+  }
+  assert.throws(()=>validateReceipt({...details,loss:"9.990001"},openRow,at),/net purchase/);
+  assert.throws(()=>validateReceipt({...details,incidentTime:openRow.purchase.time-1},openRow,at),/within 30 days/);
+  assert.throws(()=>validateReceipt(details,openRow,openRow.purchase.time+windowSeconds+1),/closed/);
+  validateReceipt({...details,loss:"9.99"},openRow,openRow.purchase.time+windowSeconds);
+  assert.equal(env.records.size,0);
+});
+
+test("invalid dates, consent, amounts, evidence and oversized or secret-bearing reports are rejected",()=>{
+  for(const wrong of [{agreed:false},{incidentTime:at+1},{loss:"0"},{loss:"-2"},{loss:"NaN"},{loss:"1e6"},
+    {loss:"1.1234567"},{evidence:"javascript:alert(1)"},{evidence:"https://example.org/file?token=123"},
+    {evidence:"https://user:pass@example.org"},{category:"unknown"},{description:"too short"},
+    {description:"x".repeat(1601)},{description:"x ".repeat(17)+"private key: do not save"},
+    {description:"a".repeat(64)},{extra:"unknown"}]) assert.throws(()=>normalize({...details,...wrong},at));
+});
+
+test("there is no public report reader and failed storage or chain reads never return success",async()=>{
+  const env=environment(),body=await signed();
+  assert.equal((await handleReport(new Request(origin),env)).status,405);
+  assert.equal((await post({report:details,signature:"0x"},env)).status,403);
+  assert.equal((await post({untrusted:"a".repeat(12500)},env)).status,413);
+  const offline=async()=>{throw Error("do not expose");};
+  assert.equal((await post(body,{...env,lookup:offline})).status,503);
+  const response=await post(body,{...env,store:{setJSON:offline}});
+  assert.equal(response.status,503);
+  assert.doesNotMatch(await response.text(),/do not expose|signature|0x/);
+  assert.equal(env.records.size,0);
+});
