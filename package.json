@@ -3,6 +3,8 @@
   "version": "1.0.0",
   "private": true,
   "dependencies": {
+    "@netlify/blobs": "10.7.13",
+    "ethers": "6.17.0",
     "react": "^18.2.0",
     "react-dom": "^18.2.0"
   },
@@ -12,6 +14,7 @@
   },
   "scripts": {
     "dev": "vite",
+    "test": "node --test src/claim-index.test.mjs",
     "build": "vite build",
     "preview": "vite preview"
   }

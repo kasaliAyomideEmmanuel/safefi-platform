@@ -22,9 +22,20 @@ The website is an inspection and communication layer. Deployed contracts and Bsc
 - **Overview** - current testnet deployment count, source-verification count, pool accounting model, and validation results.
 - **Pools** - the five-ledger premium allocation: Protection Reserve 60%, Operational Pool 15%, Yield Vault 10%, Ecosystem Pool 10%, and Recovery Fund 5%.
 - **Testnet Evidence** - protected-transfer, two-monitor claim, and local security-test evidence.
-- **My Protection** - testnet wallet connection and a clear separation between the earlier SFI claim path and the new mock-TestUSDT payout pilot. A live indexed claims feed is a separate future feature.
+- **[Claims](https://safefi-platform.netlify.app/#claims)** shows finalized BSC Testnet purchases, individual approvals and mock TestUSDT payments. Expand a receipt to inspect the transaction evidence.
+- **My Protection** starts with the connected wallet. Anyone can look up a public address without signing a message.
 - **Partner Onboarding** - the information a token team needs to request integration and test the protected route.
 - **Contracts** - the complete deployed manifest with direct BscScan links.
+
+## How the claim tracker works
+
+The tracker reads the purchase registry and pilot settlement events only. The earlier SFI tests are listed separately. A receipt without an approval is shown as “No claim”. One monitor starts a claim, and a matching second approval pays the recipient in the same transaction. The pilot contract allows 30 days from purchase. The tracker never initiates claims or transfers.
+
+The browser checks the latest finalized block every 30 seconds while visible. Wallet filtering happens locally. Spend follows the purchaser and recovery follows the recipient. For a direct receipt link, append the purchase transaction hash to `/#claims/`.
+
+The scheduled Netlify function `sync-claims` advances a shared checkpoint in Netlify Blobs every 20 minutes. The read-only `claim-snapshot` function returns saved public events. Static previews start at the bundled checkpoint. The tracker checks the network, block hash, receipt count and settlement state before reporting an update. If a refresh fails, it dates the last available records and displays a warning.
+
+Use Node 22, `npm ci`, `npm test` and `npm run build`. For a gap beyond the public RPC history window, set the Netlify function environment variable `SAFEFI_TESTNET_LOG_RPC` to a BSC Testnet archival RPC that supports finalized blocks and event logs. Check the scheduled function logs and the displayed block before relying on the new snapshot.
 
 ## Testnet evidence
 
@@ -126,7 +137,7 @@ The current system is suitable for testnet demonstration and partner conversatio
 - economic, reserve, and stress-model review;
 - legal and regulatory review;
 - production incident response, alerting, and recovery drills;
-- a live indexed claims interface linked to on-chain events.
+- an independently monitored production event index with archival recovery.
 
 Passing the test suite, deploying to testnet, and publishing source code do not by themselves establish production readiness, insurance status, regulatory approval, or guaranteed compensation.
 

@@ -1,0 +1,127 @@
+.ct {
+  --line:#24354c; --muted:#a2b3ca; --cyan:#42def4; --mint:#38efae;
+  color:#eff5ff; max-width:1160px; margin:4px auto 0; font-size:14px;
+  animation:fadeUp .25s ease;
+}
+.ct h1 {font-size:clamp(29px,3vw,36px); letter-spacing:-.04em; line-height:1.15; margin-bottom:8px}
+.ct h1 span {background:linear-gradient(100deg,#42def4,#38efae); background-clip:text; color:transparent}
+.ct h2 {font-size:17px; letter-spacing:-.025em}
+.ct-guide {margin:-8px 0 16px; font-size:13px}
+.ct-evidence {max-width:1160px; margin:22px auto; border-top:1px solid #24354c; padding:14px 0}
+.ct-evidence summary {color:#a2b3ca; font-size:14px; cursor:pointer; padding:8px 0}
+.ct-evidence[open] summary {margin-bottom:16px; color:#42def4}
+.ct h3 {font-size:14px; margin-bottom:12px}
+.ct p {line-height:1.6; color:var(--muted)}
+.ct button,.ct input,.ct select {font:inherit; color:inherit; background:none; border:none; min-width:0}
+.ct button,.ct select {cursor:pointer}
+.ct button:disabled {cursor:wait; opacity:.75}
+.ct :is(button,input,select,a):focus-visible {outline:2px solid var(--cyan); outline-offset:3px}
+.ct button,.ct a,.ct-count,.ct-metrics span,.ct-sync,.ct-pill,.ct-identity {display:inline-flex; align-items:center; gap:7px}
+.ct a,.ct .ct-link {text-decoration:none; color:var(--cyan); font-weight:600; font-size:13px; gap:4px}
+.ct a:hover,.ct .ct-link:hover {text-decoration:underline}
+.ct svg {flex:none}
+.ct .ct-btn,.ct select {border:1px solid #31455e; background:#111e32; border-radius:9px; padding:10px 15px; font-size:13px; font-weight:600}
+.ct .ct-btn:hover,.ct select:hover {border-color:#42def47a}
+.ct-top,.ct-controls,.ct-context,.ct-heading,.ct-id,.ct dl div {display:flex; align-items:center; justify-content:space-between; gap:14px}
+.ct-controls {margin:26px 0; flex-wrap:wrap}
+.ct-tabs {display:flex; border-radius:10px; padding:4px; background:#0d1728; border:1px solid var(--line)}
+.ct-tabs button {justify-content:center; padding:9px 16px; font-size:13px; border-radius:7px; color:var(--muted); font-weight:600}
+.ct-tabs button[aria-pressed="true"] {color:var(--cyan); background:#15354a}
+.ct-tabs button:not([aria-pressed]) {color:var(--mint)}
+.ct-controls form {display:flex; gap:8px; flex:1; max-width:440px}
+.ct-controls input {width:100%; padding:11px 14px; font-size:13px; background:#0d1728; border:1px solid var(--line); border-radius:9px}
+.ct-controls input::placeholder {color:#899db7}
+.ct-controls button {white-space:nowrap; flex:none}
+.ct-context {margin-bottom:14px; flex-wrap:wrap; gap:8px}
+.ct-context a {font-family:"DM Mono",monospace; margin-left:4px; font-weight:400}
+.ct-sync {font-size:12px; color:var(--muted)}
+.ct-sync i {display:block; width:7px; height:7px; border-radius:50%; background:var(--mint); box-shadow:0 0 9px #38efae66}
+.ct-sync.ct-stale i {background:#ffc76b; box-shadow:none}
+.ct .ct-alert {color:#ffda8a; background:#282313; padding:10px 14px; font-size:13px; border:1px solid #6a5533; border-radius:9px; margin:0 0 16px}
+.ct-metrics {display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:14px; margin-bottom:24px}
+.ct-metrics>div {padding:20px; background:linear-gradient(120deg,#121f34,#101a2d); border-radius:14px; border:1px solid var(--line); min-width:0}
+.ct-metrics span {color:#bdcce0; font-size:13px; font-weight:500}
+.ct-metrics svg {color:var(--cyan)}
+.ct-metrics strong {display:flex; align-items:baseline; flex-wrap:wrap; gap:3px 7px; font-size:clamp(22px,2.3vw,30px); letter-spacing:-.04em; margin-top:12px; font-variant-numeric:tabular-nums; overflow-wrap:anywhere}
+.ct-metrics small {font-size:12px; color:var(--muted); letter-spacing:0; font-weight:500}
+.ct-metrics>div:last-child {background:linear-gradient(110deg,#0d2b2d,#10212d); border-color:#205047}
+.ct-metrics>div:last-child :is(strong,svg) {color:var(--mint)}
+.ct-history {background:#0e192b; border:1px solid var(--line); border-radius:16px; overflow:hidden}
+.ct-heading {padding:18px 22px}
+.ct-heading small {color:var(--muted); font-size:13px; margin-left:5px; font-weight:500}
+.ct select {font-weight:500; padding:8px 10px}
+.ct-labels,.ct .ct-row {display:grid; width:100%; grid-template-columns:1.55fr 1fr .85fr 1fr 1fr 20px; align-items:center; text-align:left; gap:12px; padding:18px 22px}
+.ct-labels {background:#0b1424; font-size:11px; text-transform:uppercase; letter-spacing:.075em; color:var(--muted); padding-block:12px}
+.ct-record {border-top:1px solid var(--line)}
+.ct .ct-row {font-size:14px; font-variant-numeric:tabular-nums; overflow-wrap:anywhere}
+.ct .ct-row:hover,.ct .ct-row[aria-expanded="true"] {transform:none; background:#13233a; filter:none}
+.ct-identity {gap:12px}
+.ct-token {display:grid; place-items:center; flex:none; width:36px; height:36px; border-radius:10px; background:#103447; color:var(--cyan)}
+.ct-identity small,.ct-event small {display:block; font-size:12px; color:var(--muted); margin-top:5px}
+.ct-cell small {display:none}
+.ct-count {font-size:13px}
+.ct-bars {display:inline-flex; gap:3px}
+.ct-bars i {width:17px; height:5px; background:#374962; border-radius:3px}
+.ct-bars .on {background:var(--mint)}
+.ct-pill {width:fit-content; font-size:12px; font-weight:600; border-radius:30px; padding:6px 10px; color:#bfd0e5; background:#203047; gap:4px}
+.ct-paid {color:var(--mint); background:#103932}
+.ct-pending {color:#ffda8a; background:#423219}
+.ct-expired {color:#e7c1ff; background:#35284b}
+.ct-expand {color:var(--muted); display:flex; align-items:center}
+.ct-row[aria-expanded="true"] .ct-expand {transform:rotate(180deg)}
+.ct-details {padding:20px 24px; background:#0a1424; font-size:13px}
+.ct-detailgrid {display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:clamp(28px,6vw,90px); padding-bottom:18px}
+.ct dl div {padding:6px 0}
+.ct dt,.ct-id span {color:var(--muted)}
+.ct dd {text-align:right; overflow-wrap:anywhere}
+.ct dl {margin-bottom:12px}
+.ct-event {display:flex; gap:10px; align-items:flex-start; margin:12px 0}
+.ct-event>svg {color:var(--mint); margin-top:2px}
+.ct-id {padding-top:14px; border-top:1px solid var(--line); gap:10px; font-size:12px; flex-wrap:wrap}
+.ct code {font-family:"DM Mono",monospace; color:#cad7e8; user-select:all; overflow-wrap:anywhere; min-width:0; flex:1 1 130px}
+.ct .ct-id button {font-size:12px}
+.ct-claim {margin-bottom:12px}
+.ct-empty {text-align:center; padding:38px 15px}
+.ct-empty button {margin-top:10px}
+.ct .ct-more {margin:16px 22px}
+.ct-foot {padding:18px 3px 0; font-size:12px}
+.ct-foot b {color:#ffda8a}
+.ct-foot p+p {margin-top:5px}
+.ct-foot a {font-size:12px; margin-right:4px}
+@media(max-width:920px) {
+  .ct-metrics {grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px}
+  .ct-metrics>div {padding:15px}
+  .ct .ct-row {grid-template-columns:minmax(0,1fr) auto 18px; gap:14px 10px}
+  .ct-labels,.ct-bars {display:none}
+  .ct .ct-row .ct-identity {grid-column:1; grid-row:1}
+  .ct-pill {grid-column:2; grid-row:1; justify-self:end}
+  .ct-expand {grid-column:3; grid-row:1}
+  .ct-cell {grid-column:1/-1; display:flex; justify-content:space-between; align-items:center; font-size:13px}
+  .ct-cell small {display:block; font-size:13px; color:var(--muted)}
+  .ct-controls form {flex-basis:300px}
+}
+@media(max-width:680px) {
+  .ct-controls {gap:12px; margin:20px 0}
+  .ct-controls input {font-size:16px; padding-inline:10px}
+  .ct-controls input::placeholder {font-size:13px}
+  .ct-controls form,.ct-tabs {width:100%; max-width:none}
+  .ct-tabs button {flex:1; padding-inline:5px}
+  .ct-top {display:grid; grid-template-columns:1fr auto; gap:8px}
+  .ct-top>div {display:contents}
+  .ct-top h1 {margin:0}
+  .ct-top p {grid-row:2; grid-column:1/-1; font-size:13px}
+  .ct .ct-btn {padding:10px}
+  .ct-heading,.ct .ct-row,.ct-details {padding:16px 14px}
+  .ct-detailgrid {grid-template-columns:minmax(0,1fr); gap:22px}
+  .ct h2 {font-size:15px}
+  .ct-metrics>div {padding:13px 10px}
+  .ct-metrics span {font-size:12px; gap:5px}
+  .ct-metrics strong {margin-top:7px}
+  .ct-metrics small,.ct-sync {font-size:11px}
+  .ct-identity small {font-size:11px}
+  .ct-token {display:none}
+  .ct-pill {max-width:106px; text-align:center; font-size:11px}
+  .ct select {max-width:45%; padding:8px 5px; font-size:12px}
+  .ct .ct-row {font-size:13px; gap:12px 6px}
+  .ct-id code {flex-basis:100%; order:3}
+}
