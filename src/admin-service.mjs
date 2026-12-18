@@ -1,12 +1,13 @@
 import { createHash, randomBytes } from "node:crypto";
-import { partnerAdmin } from "./partner-service.mjs";
+import { applicantView, partnerAdmin } from "./partner-service.mjs";
+import { portalIdentity, portalMessage } from "./portal-policy.mjs";
 import { isHexString, verifyMessage } from "ethers";
 import { challengeTTL, guardian, moves, recommendation, sessionTTL, signInMessage, statuses } from "./admin-policy.mjs";
 import { normalize, reference, same, statement, validateReceipt } from "./claim-request.mjs";
 
 const digest=s=>createHash("sha256").update(s).digest("hex");
 const random=()=>randomBytes(32).toString("hex");
-const cookie="__Host-safefi-challenge";
+const cookieFor=portal=>portal?"__Host-safefi-portal-challenge":"__Host-safefi-challenge";
 const headers={"Cache-Control":"private, no-store","Netlify-CDN-Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer"};
 const reply=(status,payload,extra={})=>Response.json(payload,{status,headers:{...headers,...extra}});
 const fail=(status,error)=>reply(status,{error});
@@ -14,38 +15,42 @@ const unauthorized=()=>fail(401,"Sign in with the guardian wallet to continue.")
 const conflict=()=>fail(409,"This case has changed. Reload the case and check the review history.");
 const reportKey=id=>reference(id)+"-"+id.slice(18)+".json";
 const validKey=/^SF97-[0-9A-F]{16}-[0-9a-f]{48}\.json$/;
-const cookieValue=(nonce,seconds)=>cookie+"="+nonce+"; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age="+seconds;
+const cookieValue=(cookie,nonce,seconds)=>cookie+"="+nonce+"; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age="+seconds;
 
-async function authenticate(request,body,{origin,admin,sessions,now}) {
-  if (body.action==="challenge") {
+async function authenticate(request,body,{origin,admin,sessions,now},project=null) {
+  const cookie=cookieFor(project);
+  const denied=()=>project?fail(401,"Sign in again with the applicant wallet."):unauthorized();
+  if (body.action==="challenge" || body.action==="portalChallenge") {
     const browser=random();
     const nonce=digest(browser+":"+origin+":"+now);
-    return reply(200,{nonce,issued:now},{"Set-Cookie":cookieValue(browser,challengeTTL)});
+    return reply(200,{nonce,issued:now},{"Set-Cookie":cookieValue(cookie,browser,challengeTTL)});
   }
   const {nonce,issued,signature}=body;
   const browser=request.headers.get("cookie")?.split(/;\s*/).find(s=>s.startsWith(cookie+"="))?.slice(cookie.length+1);
   const match=browser && /^[a-f0-9]{64}$/.test(browser) && nonce===digest(browser+":"+origin+":"+issued);
   if(typeof nonce!=="string" || !/^[a-f0-9]{64}$/.test(nonce) || !match ||
     !Number.isSafeInteger(issued) || issued>now+5 || now>=issued+challengeTTL ||
-    !isHexString(signature,65)) return unauthorized();
-  const message=signInMessage(origin,admin,nonce,issued);
+    !isHexString(signature,65)) return denied();
+  const message=project?portalMessage(origin,project,nonce,issued):signInMessage(origin,admin,nonce,issued);
   let signer;
-  try { signer=verifyMessage(message,signature); } catch { return unauthorized(); }
-  if(!same(signer,admin)) return unauthorized();
+  try { signer=verifyMessage(message,signature); } catch { return denied(); }
+  if(!same(signer,project?project.wallet:admin)) return denied();
   // The used nonce is also the session key. Replaying a signed login can
   // never mint a second session, even if two requests arrive together.
   const key=digest(origin+":"+nonce), secret=random(), expires=now+sessionTTL;
-  const result=await sessions.setJSON(key,{origin,admin,expires,hash:digest(secret)},{onlyIfNew:true});
-  if(!result.modified) return unauthorized();
-  return reply(200,{token:key+"."+secret,expires},{"Set-Cookie":cookieValue("",0)});
+  const scope=project?{project}:{admin};
+  const result=await sessions.setJSON(key,{origin,...scope,expires,hash:digest(secret)},{onlyIfNew:true});
+  if(!result.modified) return denied();
+  return reply(200,{token:key+"."+secret,expires},{"Set-Cookie":cookieValue(cookie,"",0)});
 }
 
-async function readSession(request,{origin,admin,sessions,now}) {
+async function readSession(request,{origin,admin,sessions,now},portal=false) {
   const auth=/^Bearer ([a-f0-9]{64})\.([a-f0-9]{64})$/.exec(request.headers.get("authorization")||"");
   if(!auth) return null;
   const sess=await sessions.get(auth[1],{type:"json"});
-  if(!sess || sess.origin!==origin || sess.admin!==admin || !(sess.expires>now) || sess.hash!==digest(auth[2])) return null;
-  return auth[1];
+  if(!sess || sess.origin!==origin || !(sess.expires>now) || sess.hash!==digest(auth[2])) return null;
+  if(portal ? (!sess.project || sess.admin) : (sess.admin!==admin || sess.project)) return null;
+  return {key:auth[1],project:sess.project};
 }
 
 async function readCase(key,{reports,reviews},full=false) {
@@ -130,12 +135,19 @@ export async function handleAdmin(request,options) {
     let body;
     try {body=JSON.parse(text);} catch {return fail(400,"Invalid request.");}
     if(body?.action==="challenge" || body?.action==="login") return await authenticate(request,body,env);
-    const key=await readSession(request,env);
-    if(!key) return unauthorized();
-    if(body?.action==="logout") {
-      await env.sessions.setJSON(key,{revoked:true});
+    if(body?.action==="portalChallenge" || body?.action==="portalLogin") {
+      const project=portalIdentity(body.wallet,body.token);
+      if(!project) return fail(400,"Check the signing wallet and BSC Testnet contract.");
+      return await authenticate(request,body,env,project);
+    }
+    const portal=body?.action==="portalView" || body?.action==="portalLogout";
+    const session=await readSession(request,env,portal);
+    if(!session) return portal?fail(401,"Sign in with your applicant wallet."):unauthorized();
+    if(body.action==="logout" || body.action==="portalLogout") {
+      await env.sessions.setJSON(session.key,{revoked:true});
       return reply(200,{locked:true});
     }
+    if(portal) return await applicantView(env,session.project);
     if(["partnerQueue","partnerDetail","partnerDecision"].includes(body?.action)) return await partnerAdmin(body,env);
     if(body?.action==="queue") return await queue(env,body);
     if(body?.action==="detail" || body?.action==="review") return await review(body,env);

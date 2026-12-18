@@ -301,7 +301,7 @@ test("there is no public report reader and failed storage or chain reads never r
   assert.equal(env.records.size,0);
 });
 
-import { application, partnerId, partnerMessage, policyVersion, factors, riskOf } from "./partner-policy.mjs";
+import { application, partnerId, partnerRef, partnerMessage, policyVersion, factors, riskOf } from "./partner-policy.mjs";
 import { handlePartners } from "./partner-service.mjs";
 import { disableData, routerABI, routeRestriction } from "./partner-route.mjs";
 const details97={chain:97,policy:policyVersion,accepted:true,issued:at,token:pilot.partnerToken,
@@ -416,4 +416,126 @@ test("route suspension preserves the existing path, tokens, DEX and rate and can
   assert.throws(()=>disableData({...route,path:[]}));
   assert.equal(routeRestriction(null,route),"");
   assert.match(routeRestriction({rating:"green",status:"approved"},{...route,paused:true}),/unavailable/);
+});
+
+import { portalIdentity, portalMessage, projectActivity } from "./portal-policy.mjs";
+import { pilotRestriction } from "./partner-route.mjs";
+
+async function openPortal(auth,signer,token=pilot.partnerToken) {
+  const identity=portalIdentity(signer.address,token);
+  const response=await auth.send("portalChallenge",identity);
+  assert.equal(response.status,200);
+  const cookie=response.headers.get("set-cookie").split(";")[0];
+  assert.match(cookie,/^__Host-safefi-portal-challenge=/);
+  const challenge=await response.json();
+  const signature=await signer.signMessage(portalMessage(origin,identity,challenge.nonce,challenge.issued));
+  const login=(fields={},c=cookie,host=origin)=>auth.send("portalLogin",{...identity,...challenge,signature,...fields},"",c,host);
+  return {login,identity,async enter(){
+    const res=await login();assert.equal(res.status,200);
+    const session=await res.json();
+    const call=(action="portalView",extra={})=>auth.send(action,extra,session.token);
+    return {call,session};
+  }};
+}
+
+test("portal sign-in binds domain, contract, browser, wallet and expiry and prevents replay",async()=>{
+  const user=Wallet.createRandom(),auth=await partnerSetup(undefined,user);
+  const {login,enter}=await openPortal(auth,user);
+  assert.equal((await login({token:other})).status,401);
+  assert.equal((await login({wallet:guardian})).status,401);
+  assert.equal((await login({},"")).status,401);
+  assert.equal((await login({},undefined,"https://example.org")).status,403);
+  assert.equal((await auth.send("portalLogin",{wallet:user.address})).status,400);
+  const {call}=await enter();
+  assert.equal((await login()).status,401);
+  assert.equal((await call()).status,404);
+  const old=await openPortal(auth,user);
+  auth.env.now+=181;
+  assert.equal((await old.login()).status,401);
+  auth.env.now+=sessionTTL;
+  assert.equal((await call()).status,401);
+});
+
+test("applicant sessions cannot enter admin, view another project or change a decision",async()=>{
+  const user=Wallet.createRandom(),auth=await partnerSetup(undefined,user);
+  await auth.sendPublic(auth.body);
+  const {call}=await (await openPortal(auth,user)).enter();
+  for(const action of ["queue","detail","partnerQueue","partnerDetail","partnerDecision","review","logout"])
+    assert.equal((await call(action,{key:auth.key,decision:"approve",admin:guardian})).status,401);
+  assert.equal((await auth.ask("portalView")).status,401);
+  assert.equal((await auth.send("portalView")).status,401);
+  const stranger=await (await openPortal(auth,Wallet.createRandom())).enter();
+  const wrong=await (await openPortal(auth,user,other)).enter();
+  for(const session of [stranger,wrong]){
+    const r=await session.call("portalView",{key:auth.key,wallet:user.address,token:pilot.partnerToken});
+    assert.equal(r.status,404);assert.doesNotMatch(await r.text(),/Synthetic Token|private@/);
+  }
+  const current=await call();
+  assert.match(current.headers.get("cache-control"),/no-store/);
+  const data=await current.json();
+  assert.equal(data.reference,partnerRef(auth.key));assert.equal(data.status,"submitted");
+  assert.equal(data.listed,null);assert.equal(data.incidents,null);
+  assert.equal((await call("portalLogout")).status,200);
+  assert.equal((await call()).status,401);
+});
+
+test("only explicit guidance crosses into a partner account, never private notes or claimant identities",async()=>{
+  const user=Wallet.createRandom(),auth=await partnerSetup(undefined,user);
+  await auth.sendPublic(auth.body);
+  const {call}=await (await openPortal(auth,user)).enter();
+  const guidance="Provide the updated independent audit report.";
+  assert.equal((await auth.decide(0,"start",{guidance:"tiny"})).status,400);
+  await auth.decide(0,"start",{guidance});
+  await auth.decide(1,"assess",{checks:{...green,market:"unknown"}});
+  const review=await (await call()).json();
+  assert.equal(review.timeline[0].guidance,guidance);
+  assert.equal(review.timeline.length,1);assert.equal(review.listed,null);
+  assert.equal(review.incidents,null);
+  await auth.decide(2,"approve",{checks:{...green,market:"watch"}});
+  const r=await call(),text=await r.text(),view=JSON.parse(text);
+  assert.equal(view.incidents,1);assert.equal(view.listed.rating,"blue");
+  for(const secret of [auth.env.admin,auth.body.signature,decision97.reason,decision97.evidence,details.description,details.evidence,recipient.address,auth.key])
+    assert.equal(text.includes(secret),false);
+  assert.equal((await auth.sendPublic()).status,200);
+  assert.equal((await (await auth.sendPublic()).text()).includes(guidance),false);
+  auth.env.reports.list=async()=>{throw Error("private error")};
+  await auth.decide(3,"suspend",{guidance:"Please review the integration checklist."});
+  const suspended=await (await call()).json();
+  assert.equal(suspended.incidents,null);assert.equal(suspended.listed.rating,"red");
+  assert.equal(suspended.timeline.at(-1).status,"suspended");
+  await auth.decide(4,"restore");
+  assert.equal((await (await call()).json()).listed.rating,"green");
+});
+
+test("competing and rejected applications cannot inherit another applicant’s badge or incident totals",async()=>{
+  const user=Wallet.createRandom(),auth=await partnerSetup();
+  await auth.sendPublic(auth.body);await auth.decide(0,"start");await auth.decide(1,"approve");
+  const alt=await auth.signPartner(user);await auth.sendPublic(alt);
+  const {call}=await (await openPortal(auth,user)).enter();
+  await auth.decide(2,"reject",{key:partnerId(alt.application),guidance:"Check the registered contract."});
+  const result=await (await call()).json();
+  assert.equal(result.status,"rejected");assert.equal(result.listed,null);assert.equal(result.incidents,null);
+  assert.equal(result.timeline.length,1);
+  assert.equal(result.timeline[0].guidance,"Check the registered contract.");
+});
+
+test("activity isolates the pilot, nets premiums, excludes paid and expired receipts, caps pending exposure once",()=>{
+  const pending={...openRow,gross:200000000n,premium:200000n,claims:[{},{}]};
+  const expired={...openRow,purchase:{...openRow.purchase,time:at-windowSeconds-1}};
+  const unrelated={...pending,partner:other};
+  const result=projectActivity([latest,openRow,pending,expired,unrelated],pilot.partnerToken,at);
+  assert.equal(result.purchases,4);assert.equal(result.open,2);assert.equal(result.pending,1);
+  assert.equal(result.exposure,100000000n+openRow.gross-openRow.premium);
+  assert.equal(result.paid,latest.payout.amount);assert.equal(result.premiums,latest.premium+openRow.premium*2n+pending.premium);
+  assert.equal(projectActivity(rows,other,at),null);
+  assert.equal(projectActivity(rows,pilot.partnerToken,at+windowSeconds+1).exposure,0n);
+  assert.throws(()=>projectActivity(rows,pilot.partnerToken,NaN));
+});
+
+test("public purchase status and checkout share the same route restrictions",()=>{
+  const route={enabled:true,token:pilot.partnerToken,payment:pilot.testUSDC,dex:"0xe81cfF4480b0Fc836962979fbb03B4e7e3529d3F",rate:1000n,path:[pilot.testUSDC,pilot.partnerToken]};
+  assert.equal(pilotRestriction(null,route),"");
+  assert.match(pilotRestriction({rating:"yellow",status:"approved"},route),/blocked/);
+  assert.match(pilotRestriction(null,{...route,rate:10n}),/changed/);
+  assert.match(pilotRestriction(null,{...route,paused:true}),/unavailable/);
 });

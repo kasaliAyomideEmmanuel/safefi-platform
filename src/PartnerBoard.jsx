@@ -72,10 +72,11 @@ function PartnerCase({item,update,api,getProvider}){
   const [entry,setEntry]=useState(null),[problem,setProblem]=useState(""),[revision,reload]=useState(0);
   const [decision,choose]=useState(""),[reason,setReason]=useState(""),[checks,setChecks]=useState(blank),[evidence,setEvidence]=useState("");
   const [identity,setIdentity]=useState(false),[confirm,setConfirm]=useState(false),[busy,setBusy]=useState(false),[notice,setNotice]=useState("");
+  const [guidance,setGuidance]=useState("");
   function adopt(result){
     const last=result.history.at(-1);
     setEntry(result);setChecks(last?.checks||blank);setEvidence(last?.evidence||"");
-    choose(choices[result.summary.status][0]);setReason("");setIdentity(false);setConfirm(false);
+    choose(choices[result.summary.status][0]);setReason("");setGuidance("");setIdentity(false);setConfirm(false);
   }
   useEffect(()=>{
     let alive=true;
@@ -97,7 +98,7 @@ function PartnerCase({item,update,api,getProvider}){
     e.preventDefault(); if(!ready)return;
     setBusy(true);setProblem("");setNotice("");
     try {
-      const result=await api({action:"partnerDecision",key:r.key,revision:r.revision,decision,checks,evidence,reason,identity,confirm});
+      const result=await api({action:"partnerDecision",key:r.key,revision:r.revision,decision,checks,evidence,reason,identity,confirm,guidance:guidance.trim()});
       adopt(result);update(result.summary);
       setNotice(decision==="suspend"?"Suspended on SafeFi. Check the route below for any remaining on-chain access.":"Saved to review history.");
     }catch(e){setProblem(e.message);}finally{setBusy(false);}
@@ -139,6 +140,10 @@ function PartnerCase({item,update,api,getProvider}){
         <p>Publishing a badge does not activate a router. Yellow restricts new purchases on SafeFi.</p>
       </>}
       <label>Private reason<input value={reason} disabled={busy} onChange={e=>{setReason(e.target.value);reset();}} maxLength={600} placeholder="Explain the decision in at least eight characters"/></label>
+      <label>Applicant instructions (optional)
+        <input value={guidance} disabled={busy} onChange={e=>{setGuidance(e.target.value);reset();}} minLength={8} maxLength={480} placeholder="Request audit evidence or describe the next step"/>
+        <small>Visible to this applicant in their dashboard. Leave out internal notes, customer data and sensitive findings.</small>
+      </label>
       {decision==="suspend" && <p className="ad-warn">Suspension changes the public record to red and blocks new website purchases. Disabling the router requires a separate wallet transaction. Earlier receipts remain valid for review.</p>}
       {(publish||danger)&&<label className="pm-check"><input type="checkbox" checked={confirm} disabled={busy} onChange={e=>setConfirm(e.target.checked)}/>
         {publish?"Publish this decision and project details to the testnet register.":decision==="reject"?"Reject this application privately.":"Publish the suspension immediately."}</label>}
@@ -148,6 +153,7 @@ function PartnerCase({item,update,api,getProvider}){
     <h3>Decision history</h3><ol className="ad-history">
       {[...history].reverse().map((event,i)=><li key={history.length-i}><b>{labels[event.decision]} · {partnerStages[event.from]} → {partnerStages[event.status]}</b>
         <p>{event.reason}</p><small>{short(event.actor)} · {when(event.at)}</small>
+        {event.guidance&&<p><b>Shared with applicant</b> · {event.guidance}</p>}
         {event.rating&&<details><summary>{event.rating.toUpperCase()} · Evidence and checks</summary>
           <p>{event.evidence}</p>{event.identity&&<small>Identity and authority confirmed by reviewer</small>}
           {event.checks && Object.entries(event.checks).map(([k,v])=><p key={k}>{factors[k]} · {findings[v]}</p>)}</details>}</li>)}
