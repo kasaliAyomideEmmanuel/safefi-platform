@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from "react";
 import ClaimTracker from "./ClaimTracker.jsx";
 import ClaimForm from "./ClaimForm.jsx";
+import PartnerDashboard from "./PartnerDashboard.jsx";
 import AdminDashboard from "./AdminDashboard.jsx";
 import { pilot } from "./claim-index.mjs";
 import { PartnerDirectory, PartnerForm, usePartnerGate } from "./PartnerPublic.jsx";
@@ -332,6 +333,8 @@ export default function SafeFiApp() {
   const readPage = () => {
     if (["#admin","#admin/partners"].includes(window.location.hash)) return {tab:"admin"};
     if(window.location.hash==="#partner")return {tab:"partner"};
+    const dashboard=/^#partner\/dashboard(?:\/(0x[0-9a-f]{40}))?$/i.exec(window.location.hash);
+    if(dashboard)return {tab:"partner",purchase:dashboard[1]||"dashboard"};
     const badge=/^#verify(?:\/(0x[a-f0-9]{40}))?$/i.exec(window.location.hash);
     if(badge)return {tab:"verify",purchase:badge[1]};
     const match = /^#(claims|submit-claim)(?:\/(0x[0-9a-f]{64}))?$/i.exec(window.location.hash);
@@ -348,7 +351,7 @@ export default function SafeFiApp() {
     window.scrollTo({top:0, behavior:"instant"});
   };
   useEffect(() => {
-    const onHash = () => setPage(readPage());
+    const onHash = () => { setPage(readPage());window.scrollTo({top:0,behavior:"instant"}); };
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
@@ -447,7 +450,7 @@ export default function SafeFiApp() {
     { id:"verify",   label:"Verification Centre", icon:"✓" },
     { id:"recovery", label:"Recovery Centre", icon:"↻" },
     { id:"notices",  label:"Notifications", icon:"◉" },
-    { id:"partner",  label:"Partner Onboarding", icon:"⬡" },
+    { id:"partner",  label:"Partners", icon:"⬡" },
     { id:"contracts",label:"Contracts", icon:"◈" },
   ];
 
@@ -533,7 +536,14 @@ export default function SafeFiApp() {
         {tab==="verify"    && <VerificationCentre wallet={wallet} token={purchase} />}
         {tab==="recovery"  && <RecoveryCentre onTrack={()=>goTo("claims")} onReport={()=>goTo("submit-claim")} />}
         {tab==="notices"   && <NotificationsCentre items={noticeLog} />}
-        {tab==="partner"   && <PartnerForm wallet={wallet} connect={connectWallet} connecting={connectingWallet} getProvider={getInjectedProvider} ensureNetwork={ensureBscTestnet} />}
+        {tab==="partner" && <>
+          <nav className="pm-nav pd-nav" aria-label="Partner sections">
+            <a href="#partner" aria-current={!purchase?"page":undefined}>Apply to SafeFi</a>
+            <a href="#partner/dashboard" aria-current={purchase?"page":undefined}>Partner dashboard</a>
+          </nav>
+          {purchase?<PartnerDashboard key={purchase} initialToken={purchase==="dashboard"?"":purchase} wallet={wallet} connect={connectWallet} connecting={connectingWallet} getProvider={getInjectedProvider} ensureNetwork={ensureBscTestnet}/>:
+            <PartnerForm wallet={wallet} connect={connectWallet} connecting={connectingWallet} getProvider={getInjectedProvider} ensureNetwork={ensureBscTestnet}/>}
+        </>}
         {tab==="contracts" && <ContractsTab />}
         {tab==="admin" && <AdminDashboard key={wallet || "locked"} wallet={wallet} connect={connectWallet} connecting={connectingWallet}
           getProvider={getInjectedProvider} ensureNetwork={ensureBscTestnet} />}
@@ -541,6 +551,7 @@ export default function SafeFiApp() {
 
       <footer style={{ borderTop:"1px solid rgba(255,255,255,0.04)", padding:"18px 28px", display:"flex", justifyContent:"space-between", color:"#334155", fontSize:12, position:"relative", zIndex:1 }}>
         <span>SafeFi Tech Solutions Ltd © 2026 | Kasali Ayomide Emmanuel</span>
+        <a href="#partner/dashboard" style={{color:"#93b2c7",marginLeft:"auto"}}>Partner dashboard</a>
         <a href="#admin" onClick={e=>{if(!e.ctrlKey && !e.metaKey){e.preventDefault();goTo("admin");}}} style={{color:"#93b2c7",whiteSpace:"nowrap",marginLeft:12}}>Admin dashboard</a>
       </footer>
     </div>

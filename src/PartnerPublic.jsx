@@ -51,7 +51,7 @@ export function PartnerForm({wallet,connect,connecting,getProvider,ensureNetwork
       const reply=await res.json();
       if(!res.ok)throw Error(reply.error||"Submission failed.");
       if(reply.reference!==partnerRef(partnerId(data)) || !Number.isFinite(Date.parse(reply.received)) || typeof reply.duplicate!=="boolean")throw Error("The application could not be confirmed.");
-      setResult(reply);setForm({});setConsent(false);
+      setResult({...reply,token:data.token});setForm({});setConsent(false);
     }catch(e){setError(e.code===4001?"Signature cancelled. No application was sent.":e instanceof TypeError || e instanceof SyntaxError || e.name==="TimeoutError"?"Unable to confirm receipt. Retry with the same wallet and contract.":e.message);}
     finally{setBusy(false);}
   }
@@ -59,6 +59,7 @@ export function PartnerForm({wallet,connect,connecting,getProvider,ensureNetwork
     <div className="ad-kicker">Partner onboarding · BSC Testnet</div><h1>{result.duplicate?"Application already on file":"Application received"}</h1>
     <code>{result.reference}</code><p>Received {when(result.received)}. Keep this reference for follow-up. {result.duplicate?"The original application was preserved.":""}</p>
     <p>The guardian will review your information. Submission does not activate a route or issue a badge.</p>
+    <a href={"#partner/dashboard/"+result.token}>Track this application →</a>
     <button onClick={()=>{setResult(null);move(0);}}>Start another application</button>
   </section>;
   return <section className="sf-review pm pm-form">
@@ -145,7 +146,7 @@ export function PartnerDirectory({token,overview=false}){
       <div className="pm-list">{rows.map(p=><a className="pm-public" key={p.token} href={badgePath(p.token)}><b>{p.name} · {p.symbol}</b><Risk value={p.rating}/><code>{short(p.token)}</code><span>Verify status →</span></a>)}</div>
       <small>A partner badge records SafeFi’s review. Check the contract and route before relying on a badge.</small>
     </>}
-    {!token&&<a href="#partner">Apply for partner onboarding →</a>}
+    {!token&&<div className="ad-row"><a href="#partner">Apply for partner onboarding →</a><a href="#partner/dashboard">Partner dashboard →</a></div>}
   </section>;
 }
 

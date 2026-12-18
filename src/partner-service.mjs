@@ -98,7 +98,8 @@ async function decide(env,body,item){
     status="suspended";rating="red";
     evidence=checkedText(body.evidence,"Suspension evidence",8,600);
   }
-  const event={key,decision,from:summary.status,status,rating,checks,evidence,reason,identity:publish,
+  const guidance=body.guidance==null || body.guidance==="" ? "" : checkedText(body.guidance,"Applicant instructions",8,480);
+  const event={key,decision,from:summary.status,status,rating,checks,evidence,reason,guidance,identity:publish,
     actor:env.admin,at:stamp(env.now)};
   const next={...doc,history:[...doc.history,event]};
   if(publish || decision==="suspend"){
@@ -129,6 +130,36 @@ export async function partnerAdmin(body,env){
     check(body.action==="partnerDecision","Unknown action.");
     return await decide(env,body,item);
   } catch(error) {return safeError(error);}
+}
+
+// The applicant can see their own signed disclosures and explicit instructions.
+// Internal assessments, evidence, competing applicants and notes stay private.
+export async function applicantView(env,identity) {
+  try {
+    const key=partnerId(identity);
+    const {summary,data,history,stored}=await readApplication(env,key,true);
+    check(data.wallet===identity.wallet && data.token===identity.token,"Application not found.",404);
+    const listed=stored?.data.owner===key ? project(stored.data) : null;
+    const timeline=history.filter(e=>e.from!==e.status||e.guidance||["approve","reassess","restore"].includes(e.decision))
+      .map(e=>({at:e.at,status:e.status,guidance:e.guidance||"",
+        rating:["approve","reassess","restore","suspend"].includes(e.decision)?e.rating:null}));
+    let incidents=null;
+    if(listed) {
+      try {
+        // Only return a per-contract count. No claimant details or review states.
+        const keys=(await env.reports.list({prefix:"SF97-"})).blobs
+          .map(b=>b.key).filter(k=>/^SF97-[0-9A-F]{16}-[0-9a-f]{48}\.json$/.test(k));
+        let count=0;
+        for(let i=0;i<keys.length;i+=8) {
+          const reports=await Promise.all(keys.slice(i,i+8).map(k=>load(env.reports,k)));
+          count+=reports.filter(r=>r?.partnerToken?.toLowerCase()===data.token.toLowerCase()).length;
+        }
+        incidents=count;
+      }catch { /* An unavailable incident count is never reported as zero. */ }
+    }
+    return json({data,reference:summary.reference,received:summary.received,status:summary.status,
+      listed,timeline,incidents,asOf:stamp(env.now)});
+  } catch(e){return safeError(e);}
 }
 
 // Never return an application object, private reason, ID, signer or review history.

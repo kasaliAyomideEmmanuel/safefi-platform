@@ -39,15 +39,18 @@ export function routeRestriction(record,route) {
   if(!route?.enabled || route.paused) return "The BSC Testnet purchase route is unavailable.";
   return "";
 }
+export function pilotRestriction(record,route){
+  const block=routeRestriction(record,route);
+  if(block) return block;
+  if(!same(route.token,pilot.partnerToken) || !same(route.payment,pilot.testUSDC) || route.rate!==1000n ||
+    !same(route.dex,"0xe81cfF4480b0Fc836962979fbb03B4e7e3529d3F") || route.path.length!==2 ||
+    !same(route.path[0],route.payment) || !same(route.path[1],route.token)) return "The pilot route has changed. Purchases are on hold.";
+  return "";
+}
 export async function checkPilot(){
   try {
     const [record,route]=await Promise.all([directory(pilot.partnerToken),readRoute(pilot.partnerToken)]);
-    const block=routeRestriction(record,route);
-    if(block) return block;
-    if(!same(route.payment,pilot.testUSDC) || route.rate!==1000n ||
-      !same(route.dex,"0xe81cfF4480b0Fc836962979fbb03B4e7e3529d3F") || route.path.length!==2 ||
-      !same(route.path[0],route.payment) || !same(route.path[1],route.token)) return "The pilot route has changed. Purchases are on hold.";
-    return "";
+    return pilotRestriction(record,route);
   } catch { return "Partner status could not be verified. Retry before purchasing."; }
 }
 export function disableData(route) {
