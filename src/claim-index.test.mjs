@@ -539,3 +539,112 @@ test("public purchase status and checkout share the same route restrictions",()=
   assert.match(pilotRestriction(null,{...route,rate:10n}),/changed/);
   assert.match(pilotRestriction(null,{...route,paused:true}),/unavailable/);
 });
+
+import { Interface } from "ethers";
+import { handleCoverage, registryABI } from "./coverage-service.mjs";
+import { contracts, interfaces, calculateQuote, recordedPurchase, quote, buy, approveExact } from "./safefi-pilot.mjs";
+
+const coverageURL=origin+"/.netlify/functions/coverage?lookup=";
+function coverageMock({time=at,network=97,wrong=false,usedOverride=false,paused=false}={}){
+  return async (method,[arg]=[])=>{
+    if(method==="eth_chainId")return network;
+    if(method==="eth_getBlockByNumber")return {number:checkpoint.block,hash:checkpoint.hash,timestamp:time};
+    if(method!=="eth_call") throw Error("unexpected RPC");
+    const decoded=abi.parseTransaction(arg)||registryABI.parseTransaction(arg);
+    const fn=decoded.name,id=decoded.args.length?decoded.args[0]:null;
+    const row=rows.find(r=>r.id===id);
+    if(fn==="receipts")return registryABI.encodeFunctionResult(fn,[row.partner,pilot.testUSDC,row.buyer,
+      row.recipient,row.gross,row.premium,row.gross-row.premium,row.output+(wrong?1n:0n),row.purchase.time,row.purchase.block]);
+    if(fn==="receiptCount")return abi.encodeFunctionResult(fn,[rows.length]);
+    if(fn==="paused")return abi.encodeFunctionResult(fn,[paused]);
+    if(fn==="usedCoverage")return abi.encodeFunctionResult(fn,[usedOverride?!row.payout:!!row.payout]);
+    const paid=rows.find(r=>r.payout?.claimId===id);
+    return abi.encodeFunctionResult("claims",[paid.id,paid.id,paid.recipient,paid.payout.amount,at,2,true]);
+  };
+}
+const verifyTest=(id,config={},query="",method="GET")=>handleCoverage(new Request(coverageURL+id+query,{method}),
+  {load:async()=>checkpoint,now:config.now??config.time??at,rpc:coverageMock(config)});
+
+test("developer API reconciles coverage ID and purchase hash and exposes only public evidence",async()=>{
+  const response=await verifyTest(latest.id);
+  assert.equal(response.status,200);
+  assert.equal(response.headers.get("access-control-allow-origin"),"*");
+  assert.equal(response.headers.get("cache-control"),"no-store");
+  const body=await response.json();
+  assert.deepEqual(body,await (await verifyTest(latest.purchase.hash)).json());
+  assert.equal(body.status,"paid");assert.equal(body.chainId,97);assert.equal(body.approvals,2);
+  assert.equal(body.net,"9990000");assert.equal(body.premium,"10000");assert.equal(body.payout.amount,"1000000");
+  assert.equal(body.payout.transactionHash,latest.payout.hash);
+  assert.doesNotMatch(JSON.stringify(body),/email|report|signature|description|guidance|authorization/i);
+  assert.equal((await verifyTest(latest.payout.hash)).status,404);
+});
+
+test("open, expired, paid and paused are separate finalized states",async()=>{
+  const time=openRow.purchase.time+windowSeconds;
+  const active=await (await verifyTest(openRow.id,{time,paused:true})).json();
+  assert.equal(active.status,"open");assert.equal(active.expiresAt,time);assert.equal(active.payout,null);
+  assert.equal(active.settlementPaused,true);
+  assert.equal((await (await verifyTest(openRow.id,{time:time+1})).json()).status,"expired");
+  assert.equal((await (await verifyTest(latest.id,{time:time+1})).json()).status,"paid");
+});
+
+test("invalid requests and non-final, contradictory or unavailable state never verify",async()=>{
+  assert.equal((await verifyTest("short")).status,400);
+  assert.equal((await verifyTest(latest.id,{},"&lookup="+latest.id)).status,400);
+  assert.equal((await verifyTest(latest.id,{},"","POST")).status,405);
+  assert.equal((await verifyTest(latest.id,{},"","OPTIONS")).status,204);
+  assert.equal((await verifyTest("0x"+"f".repeat(64))).status,404);
+  for(const config of [{wrong:true},{network:56},{usedOverride:true},{now:at+181}]){
+    const res=await verifyTest(latest.id,config);
+    assert.equal(res.status,503);assert.doesNotMatch(await res.text(),/0x|at .*mjs/);
+  }
+});
+
+test("starter kit matches the BSC 97 checkout ABI, pilot addresses, rounding and registry logs",()=>{
+  assert.equal(contracts.router,pilot.protectedPurchaseRouter);assert.equal(contracts.registry,pilot.purchaseCoverageRegistry);
+  assert.equal(contracts.partner,pilot.partnerToken);assert.equal(contracts.payment,pilot.testUSDC);
+  assert.equal(contracts.settlement,pilot.usdtClaimSettlement);assert.equal(contracts.payout,pilot.testUsdt);
+  assert.equal(new Interface(interfaces.router).getFunction("protectedPurchase").selector,"0x81517009");
+  const q={...calculateQuote("10",9900n),owner:latest.buyer};
+  assert.equal(q.premium,10000n);assert.equal(q.minimum,9692298n);
+  assert.throws(()=>calculateQuote("0.0009",9900n));
+  assert.throws(()=>calculateQuote("1.1234567",9900n));
+  const receipt={to:contracts.router,status:1,hash:latest.purchase.hash,logs};
+  assert.equal(recordedPurchase(receipt,q).coverageId,latest.id);
+  assert.throws(()=>recordedPurchase({...receipt,logs:[{...logs[0],address:other}]},q));
+  assert.throws(()=>recordedPurchase({...receipt,status:0},q));
+  assert.throws(()=>recordedPurchase(receipt,{...q,owner:other}));
+});
+
+test("adapter refuses wrong chains, suspended routes, changed quotes and non-exact approvals before sending",async t=>{
+  let chain="0x61",bps=9900n,allowance=0n,entry=null,writes=0;
+  t.mock.method(globalThis,"fetch",async()=>Response.json({entry}));
+  const router=new Interface(interfaces.router),asset=new Interface(interfaces.payment),dex=new Interface(interfaces.dex);
+  const provider={request:async({method,params})=>{
+    if(method==="eth_chainId")return chain;
+    if(["eth_accounts","eth_requestAccounts"].includes(method))return [wallet];
+    if(method==="eth_sendTransaction")writes++;
+    if(method!=="eth_call")throw Error("Unexpected request "+method);
+    const fn=router.parseTransaction(params[0])||asset.parseTransaction(params[0])||dex.parseTransaction(params[0]);
+    const result={paused:[false],integrations:[contracts.payment,contracts.dex,1000n,true],
+      getPath:[[contracts.payment,contracts.partner]],coverageRegistry:[contracts.registry],executionBPS:[bps],
+      balanceOf:[100000000n],allowance:[allowance]}[fn.name];
+    return (router.hasFunction(fn.name)?router:asset.hasFunction(fn.name)?asset:dex).encodeFunctionResult(fn.name,result);
+  }};
+  const q=await quote(provider);assert.equal(q.expected,9890100n);
+  await assert.rejects(buy(provider,q,()=>{}),/exact allowance/);
+  allowance=q.gross+1n;await assert.rejects(buy(provider,q,()=>{}),/exact allowance/);
+  await assert.rejects(approveExact(provider,q),/existing allowance/);
+  bps=9800n;await assert.rejects(approveExact(provider,q),/Quote changed/);
+  entry={chain:97,token:contracts.partner,status:"suspended",rating:"red"};
+  await assert.rejects(quote(provider),/Restricted partner/);
+  chain="0x38";await assert.rejects(quote(provider),/BSC Testnet/);
+  assert.equal(writes,0);
+});
+
+test("partner register enables cross-origin GET without opening submission access",async()=>{
+  const {sendPublic,body}=await partnerSetup();
+  assert.equal((await sendPublic()).headers.get("access-control-allow-origin"),"*");
+  const res=await sendPublic(body,"","https://partner.example");
+  assert.equal(res.status,403);assert.equal(res.headers.has("access-control-allow-origin"),false);
+});

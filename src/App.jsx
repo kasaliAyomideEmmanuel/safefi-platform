@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from "react";
 import ClaimTracker from "./ClaimTracker.jsx";
 import ClaimForm from "./ClaimForm.jsx";
 import PartnerDashboard from "./PartnerDashboard.jsx";
+import DeveloperCentre, { CoverageLookup } from "./DeveloperCentre.jsx";
 import AdminDashboard from "./AdminDashboard.jsx";
 import { pilot } from "./claim-index.mjs";
 import { PartnerDirectory, PartnerForm, usePartnerGate } from "./PartnerPublic.jsx";
@@ -333,6 +334,9 @@ export default function SafeFiApp() {
   const readPage = () => {
     if (["#admin","#admin/partners"].includes(window.location.hash)) return {tab:"admin"};
     if(window.location.hash==="#partner")return {tab:"partner"};
+    if(window.location.hash==="#buy")return {tab:"buy"};
+    const docs=/^#developers(?:\/(start|testnet|api|examples|contracts|verify))?(?:\/(0x[0-9a-fA-F]{64}))?$/.exec(window.location.hash);
+    if(docs)return {tab:"developers",section:docs[1]||"start",purchase:docs[2]};
     const dashboard=/^#partner\/dashboard(?:\/(0x[0-9a-f]{40}))?$/i.exec(window.location.hash);
     if(dashboard)return {tab:"partner",purchase:dashboard[1]||"dashboard"};
     const badge=/^#verify(?:\/(0x[a-f0-9]{40}))?$/i.exec(window.location.hash);
@@ -341,9 +345,9 @@ export default function SafeFiApp() {
     return match ? {tab:match[1].toLowerCase(), purchase:match[2]?.toLowerCase()} :
       {tab:window.location.hash === "#protection" ? "protect" : "overview"};
   };
-  const [{tab, purchase}, setPage] = useState(readPage);
+  const [{tab, purchase,section}, setPage] = useState(readPage);
   const goTo = (next, hash) => {
-    const path = ["claims","submit-claim","admin","partner","verify"].includes(next) ? "#"+next+(hash ? "/"+hash : "") : next === "protect" ? "#protection" : "";
+    const path = ["claims","submit-claim","admin","partner","verify","developers","buy"].includes(next) ? "#"+next+(hash ? "/"+hash : "") : next === "protect" ? "#protection" : "";
     if (window.location.hash !== path) {
       window.history.pushState(null, "", window.location.pathname + window.location.search + path);
     }
@@ -451,6 +455,7 @@ export default function SafeFiApp() {
     { id:"recovery", label:"Recovery Centre", icon:"↻" },
     { id:"notices",  label:"Notifications", icon:"◉" },
     { id:"partner",  label:"Partners", icon:"⬡" },
+    { id:"developers",label:"Developers", icon:"</>" },
     { id:"contracts",label:"Contracts", icon:"◈" },
   ];
 
@@ -536,11 +541,13 @@ export default function SafeFiApp() {
         {tab==="verify"    && <VerificationCentre wallet={wallet} token={purchase} />}
         {tab==="recovery"  && <RecoveryCentre onTrack={()=>goTo("claims")} onReport={()=>goTo("submit-claim")} />}
         {tab==="notices"   && <NotificationsCentre items={noticeLog} />}
+        {tab==="developers" && <DeveloperCentre key={section||"start"} section={section} lookup={purchase}/>}
         {tab==="partner" && <>
           <nav className="pm-nav pd-nav" aria-label="Partner sections">
             <a href="#partner" aria-current={!purchase?"page":undefined}>Apply to SafeFi</a>
             <a href="#partner/dashboard" aria-current={purchase?"page":undefined}>Partner dashboard</a>
           </nav>
+          <div className="dev-entry"><a href="#developers">Developer Integration Centre →</a></div>
           {purchase?<PartnerDashboard key={purchase} initialToken={purchase==="dashboard"?"":purchase} wallet={wallet} connect={connectWallet} connecting={connectingWallet} getProvider={getInjectedProvider} ensureNetwork={ensureBscTestnet}/>:
             <PartnerForm wallet={wallet} connect={connectWallet} connecting={connectingWallet} getProvider={getInjectedProvider} ensureNetwork={ensureBscTestnet}/>}
         </>}
@@ -551,7 +558,8 @@ export default function SafeFiApp() {
 
       <footer style={{ borderTop:"1px solid rgba(255,255,255,0.04)", padding:"18px 28px", display:"flex", justifyContent:"space-between", color:"#334155", fontSize:12, position:"relative", zIndex:1 }}>
         <span>SafeFi Tech Solutions Ltd © 2026 | Kasali Ayomide Emmanuel</span>
-        <a href="#partner/dashboard" style={{color:"#93b2c7",marginLeft:"auto"}}>Partner dashboard</a>
+        <a href="#developers" style={{color:"#93b2c7",marginLeft:"auto"}}>Developers</a>
+        <a href="#partner/dashboard" style={{color:"#93b2c7",marginLeft:12}}>Partner dashboard</a>
         <a href="#admin" onClick={e=>{if(!e.ctrlKey && !e.metaKey){e.preventDefault();goTo("admin");}}} style={{color:"#93b2c7",whiteSpace:"nowrap",marginLeft:12}}>Admin dashboard</a>
       </footer>
     </div>
@@ -753,25 +761,6 @@ function ClaimsTab({ onTrack }) {
 // ═══════════════════════════════════════════════════════════
 function VerificationCentre({ wallet, token }) {
   const base = "https://testnet.bscscan.com";
-  const [receiptId, setReceiptId] = useState("");
-  const [receiptResult, setReceiptResult] = useState("");
-  const [checking, setChecking] = useState(false);
-  const checkReceipt = async () => {
-    const id = receiptId.trim();
-    if (!/^0x[0-9a-fA-F]{64}$/.test(id)) { setReceiptResult("Enter a 32-byte receipt ID beginning with 0x."); return; }
-    const provider = getInjectedProvider();
-    if (!provider) { setReceiptResult("Open this site in a browser with a connected wallet to check the registry."); return; }
-    setChecking(true);
-    setReceiptResult("");
-    try {
-      const chainId = await provider.request({ method:"eth_chainId" });
-      if (chainId !== BSC_TESTNET.chainId) throw new Error("Switch your wallet to BNB Chain Testnet and try again.");
-      const raw = await provider.request({ method:"eth_call", params:[{ to:CONTRACTS.purchaseCoverageRegistry, data:`0xcb607e4f${id.slice(2)}` }, "latest"] });
-      if (!/^0x[0-9a-fA-F]{64}$/.test(raw)) throw new Error("The registry returned an unexpected response.");
-      setReceiptResult(BigInt(raw) === 0n ? "No active purchase receipt found for this ID in this registry." : "This ID is recorded as covered in the purchase registry. This does not establish claim eligibility or a payout.");
-    } catch (error) { setReceiptResult(walletErrorMessage(error)); }
-    finally { setChecking(false); }
-  };
   const items = [
     ["Protected purchase transaction", `${base}/tx/${PURCHASE_TEST_TX}`, "A test purchase completed and a purchase receipt was recorded."],
     ["Purchase router", `${base}/address/${CONTRACTS.protectedPurchaseRouter}`, "The BSC Testnet contract that separates the premium and routes the test purchase."],
@@ -786,12 +775,7 @@ function VerificationCentre({ wallet, token }) {
     <p style={{ color:"#94a3b8", lineHeight:1.7, marginBottom:22 }}>Check the on-chain evidence before relying on a testnet claim. This page links to public records; it does not certify that a project is safe, audited, or eligible for payment.</p>
     <PartnerDirectory key={token||"directory"} token={token}/>
     {wallet && <p style={{ color:"#00d4ff", marginBottom:18 }}>Connected wallet: {wallet}</p>}
-    <Card accent="#00ff88" style={{ marginBottom:18 }}>
-      <h2 style={{ color:"#e2e8f0", fontSize:17, marginBottom:8 }}>Check a purchase receipt</h2>
-      <p style={{ color:"#94a3b8", fontSize:13, lineHeight:1.6, marginBottom:12 }}>Enter a purchase receipt ID to read its status directly from the BSC Testnet registry.</p>
-      <div className="sf-flex" style={{ display:"flex", gap:10 }}><input aria-label="Purchase receipt ID" value={receiptId} onChange={(event)=>setReceiptId(event.target.value)} placeholder="0x… receipt ID" style={{ flex:1, minWidth:0, background:"#0b1221", border:"1px solid #334155", borderRadius:9, padding:"11px 12px", color:"#e2e8f0" }} /><Btn onClick={checkReceipt} disabled={checking}>{checking ? "Checking…" : "Check receipt"}</Btn></div>
-      {receiptResult && <p role="status" style={{ color:"#f8d775", marginTop:12, fontSize:13 }}>{receiptResult}</p>}
-    </Card>
+    <CoverageLookup/>
     <div style={{ display:"grid", gridTemplateColumns:"repeat(auto-fit,minmax(260px,1fr))", gap:16 }}>
       {items.map(([title, href, detail]) => <Card key={title} accent="#00d4ff"><h2 style={{ color:"#e2e8f0", fontSize:17, marginBottom:10 }}>{title}</h2><p style={{ color:"#94a3b8", fontSize:13, lineHeight:1.6, marginBottom:14 }}>{detail}</p><a href={href} target="_blank" rel="noreferrer" style={{ color:"#00d4ff", fontSize:13 }}>Inspect on BscScan ↗</a></Card>)}
     </div>
@@ -973,6 +957,7 @@ function BuyProtectedTab({ wallet, connectWallet, notify, onTrack }) {
             Purchase confirmed. The receipt appears after network finality.{" "}
             <a href={explorer+"/tx/"+confirmedPurchase} target="_blank" rel="noreferrer" style={{color:"#42def4"}}>Purchase on BscScan ↗</a><br/>
             <button className="sf-track" onClick={()=>onTrack(confirmedPurchase)}>Track this purchase →</button>
+            <a className="sf-track" href={"#developers/verify/"+confirmedPurchase}>Verify coverage →</a>
           </div>}
           {status && <div role="status" style={{ color:"#e2e8f0", fontSize:12 }}>{status}</div>}
           {txHash && txHash !== confirmedPurchase && <a href={`${explorer}/tx/${txHash}`} target="_blank" rel="noreferrer" style={{ color:"#00d4ff", fontSize:12 }}>View your transaction ↗</a>}
