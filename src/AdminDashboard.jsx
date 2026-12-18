@@ -4,6 +4,7 @@ import { guardian, handoff, moves, recommendation, signInMessage, statuses } fro
 import { same, windowSeconds } from "./claim-request.mjs";
 import { useTracker } from "./ClaimTracker.jsx";
 import "./AdminDashboard.css";
+import PartnerBoard from "./PartnerBoard.jsx";
 
 const short=value=>value.slice(0,8)+"…"+value.slice(-6);
 const date=value=>new Date(value).toLocaleString(undefined,{day:"numeric",month:"short",year:"numeric",hour:"2-digit",minute:"2-digit"});
@@ -43,6 +44,12 @@ async function request(body,token) {
 
 export default function AdminDashboard({wallet,connect,connecting,getProvider,ensureNetwork}) {
   const [session,setSession]=useState(null), [problem,setProblem]=useState(""), [busy,setBusy]=useState(false);
+  const [area,setArea]=useState(window.location.hash==="#admin/partners"?"partners":"claims");
+  useEffect(()=>{
+    const sync=()=>setArea(window.location.hash==="#admin/partners"?"partners":"claims");
+    window.addEventListener("hashchange",sync);
+    return ()=>window.removeEventListener("hashchange",sync);
+  },[]);
   const active=useRef(null),version=useRef(0);
   const authorized=same(wallet,guardian);
   const revoke=()=>{
@@ -110,13 +117,20 @@ export default function AdminDashboard({wallet,connect,connecting,getProvider,en
     try { return await request(body,session.token); }
     catch(e) { if(e.status===401) lock("Session expired. Sign in again."); throw e; }
   };
-  if(session && authorized) return <ReviewBoard api={api} exit={()=>lock()} expires={session.expires}/>;
+  if(session && authorized) return <>
+    <nav className="pm-nav" aria-label="Admin sections">
+      <a href="#admin" aria-current={area==="claims"?"page":undefined}>Claim reviews</a>
+      <a href="#admin/partners" aria-current={area==="partners"?"page":undefined}>Partner management</a>
+    </nav>
+    {area==="partners" ? <PartnerBoard api={api} exit={()=>lock()} expires={session.expires} getProvider={getProvider}/> :
+      <ReviewBoard api={api} exit={()=>lock()} expires={session.expires}/>}
+  </>;
   return <section className="sf-review ad-gate">
     <div className="ad-panel ad-gatecard">
       <div className="ad-mark"><Icon name="shield" size={32}/></div>
       <div className="ad-kicker">SafeFi · BSC Testnet</div>
       <h1>Admin dashboard</h1>
-      <p>Review private claim reports, record decisions and track monitor approvals.</p>
+      <p>{area==="partners"?"Review partner applications, assess risk and manage verification badges.":"Review private claims, monitor approvals and manage partner applications."}</p>
       <div className="ad-access">
         <div className="ad-row"><span><Icon name="lock"/> Guardian access only</span><code>{short(guardian)}</code></div>
         <p>Connect the settlement guardian wallet and sign a message to start a 15-minute session. Sign-in costs no gas.</p>

@@ -12,7 +12,7 @@ export const challengeTTL=180, sessionTTL=900;
 export function signInMessage(origin,address,nonce,issued) {
   return [
     new URL(origin).host+" wants you to sign in with your Ethereum account:",address,"",
-    "Open the private SafeFi claim review dashboard for 15 minutes. This sign-in cannot transfer tokens or authorize payouts.","",
+    "Review private claims and manage testnet partner applications and public badges for 15 minutes. No transfers or payouts.","",
     "URI: "+origin+"/#admin","Version: 1","Chain ID: 97","Nonce: "+nonce,
     "Issued At: "+new Date(issued*1000).toISOString(),
     "Expiration Time: "+new Date((issued+challengeTTL)*1000).toISOString(),

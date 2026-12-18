@@ -15,6 +15,8 @@ export default async function dashboard(request,context) {
     origin:site.origin,
     reports:store("safefi-testnet-reports"),
     reviews:store("safefi-testnet-reviews"),
+    applications:store("safefi-partner-applications"),
+    partners:store("safefi-partner-decisions"),
     sessions:store("safefi-review-sessions"),
     lookup:async(id,now)=>{
       const history=getStore({name:"safefi-pilot-history",consistency:"strong"});
