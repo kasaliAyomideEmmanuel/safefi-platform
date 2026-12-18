@@ -157,6 +157,7 @@ function Receipt({row,expanded,toggle,onReport}) {
         </div>
       </div>
       <CopyId label="Coverage ID" value={row.id}/>
+      <a href={"#developers/verify/"+row.id}>Verify this coverage receipt →</a>
       {status==="none" && <div className="cf-receipt">{submitted ? <p>Submitted for review · {submitted.reference} · Saved on this device</p> : <>
         <p>Only the recipient wallet can sign a report.</p><button className="cf-start" onClick={()=>onReport(purchase.hash)}>Submit a claim →</button></>}</div>}
     </div>

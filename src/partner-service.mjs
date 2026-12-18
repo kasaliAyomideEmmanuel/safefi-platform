@@ -177,6 +177,12 @@ function svgBadge(item) {
   return new Response(svg,{headers:{...headers,"Content-Type":"image/svg+xml","Content-Security-Policy":"default-src 'none'"}});
 }
 export async function handlePartners(request,options){
+  const response=await processPartners(request,options);
+  // Only the public register and badge can be embedded by third-party sites.
+  if(request.method==="GET")response.headers.set("Access-Control-Allow-Origin","*");
+  return response;
+}
+async function processPartners(request,options){
   const env={now:Math.floor(Date.now()/1000),...options};
   try {
     if(request.method==="POST") return await submission(request,env);
