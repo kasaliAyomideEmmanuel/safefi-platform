@@ -3,6 +3,8 @@ import ClaimTracker from "./ClaimTracker.jsx";
 import ClaimForm from "./ClaimForm.jsx";
 import AdminDashboard from "./AdminDashboard.jsx";
 import { pilot } from "./claim-index.mjs";
+import { PartnerDirectory, PartnerForm, usePartnerGate } from "./PartnerPublic.jsx";
+import { checkPilot } from "./partner-route.mjs";
 
 const BSC_TESTNET = {
   chainId: "0x61",
@@ -328,14 +330,17 @@ function Steps({ steps, current }) {
 // ═══════════════════════════════════════════════════════════
 export default function SafeFiApp() {
   const readPage = () => {
-    if (window.location.hash === "#admin") return {tab:"admin"};
+    if (["#admin","#admin/partners"].includes(window.location.hash)) return {tab:"admin"};
+    if(window.location.hash==="#partner")return {tab:"partner"};
+    const badge=/^#verify(?:\/(0x[a-f0-9]{40}))?$/i.exec(window.location.hash);
+    if(badge)return {tab:"verify",purchase:badge[1]};
     const match = /^#(claims|submit-claim)(?:\/(0x[0-9a-f]{64}))?$/i.exec(window.location.hash);
     return match ? {tab:match[1].toLowerCase(), purchase:match[2]?.toLowerCase()} :
       {tab:window.location.hash === "#protection" ? "protect" : "overview"};
   };
   const [{tab, purchase}, setPage] = useState(readPage);
   const goTo = (next, hash) => {
-    const path = ["claims","submit-claim","admin"].includes(next) ? "#"+next+(hash ? "/"+hash : "") : next === "protect" ? "#protection" : "";
+    const path = ["claims","submit-claim","admin","partner","verify"].includes(next) ? "#"+next+(hash ? "/"+hash : "") : next === "protect" ? "#protection" : "";
     if (window.location.hash !== path) {
       window.history.pushState(null, "", window.location.pathname + window.location.search + path);
     }
@@ -525,10 +530,10 @@ export default function SafeFiApp() {
           onTrack={hash=>goTo("claims",hash)} onBuy={()=>goTo("buy")} />}
         {tab==="claims" && <details className="ct-evidence"><summary>Testnet evidence and earlier validation results</summary><ClaimsTab onTrack={()=>goTo("protect")} /></details>}
         {tab==="buy"       && <BuyProtectedTab key={wallet || "public"} wallet={wallet} connectWallet={connectWallet} notify={notify} onTrack={hash=>goTo("claims",hash)} />}
-        {tab==="verify"    && <VerificationCentre wallet={wallet} />}
+        {tab==="verify"    && <VerificationCentre wallet={wallet} token={purchase} />}
         {tab==="recovery"  && <RecoveryCentre onTrack={()=>goTo("claims")} onReport={()=>goTo("submit-claim")} />}
         {tab==="notices"   && <NotificationsCentre items={noticeLog} />}
-        {tab==="partner"   && <PartnerTab wallet={wallet} notify={notify} connectWallet={connectWallet} />}
+        {tab==="partner"   && <PartnerForm wallet={wallet} connect={connectWallet} connecting={connectingWallet} getProvider={getInjectedProvider} ensureNetwork={ensureBscTestnet} />}
         {tab==="contracts" && <ContractsTab />}
         {tab==="admin" && <AdminDashboard key={wallet || "locked"} wallet={wallet} connect={connectWallet} connecting={connectingWallet}
           getProvider={getInjectedProvider} ensureNetwork={ensureBscTestnet} />}
@@ -606,70 +611,7 @@ function OverviewTab({ pools, poolStatus, poolError, loadingLive, refreshPools, 
         </Card>
       </div>
 
-      {/* ── Active Partners Panel ── */}
-      <div style={{ marginTop:24 }}>
-        <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between", marginBottom:16 }}>
-          <div>
-            <h2 style={{ fontSize:18, fontWeight:700, color:"#f1f5f9", margin:0 }}>Active Partner Tokens</h2>
-            <p style={{ fontSize:13, color:"#475569", margin:"4px 0 0" }}>Tokens currently integrated with SafeFi protection</p>
-          </div>
-          <div style={{ background:"rgba(0,212,255,0.1)", border:"1px solid rgba(0,212,255,0.25)", borderRadius:20, padding:"4px 14px", fontSize:12, color:"#00d4ff", fontWeight:600 }}>
-            {PARTNERS.length} Partner{PARTNERS.length !== 1 ? "s" : ""}
-          </div>
-        </div>
-
-        {PARTNERS.length === 0 ? (
-          <div style={{ background:"#0f172a", border:"2px dashed rgba(0,212,255,0.15)", borderRadius:16, padding:"40px 24px", textAlign:"center" }}>
-            <div style={{ fontSize:40, marginBottom:12 }}>🤝</div>
-            <div style={{ fontSize:16, fontWeight:600, color:"#f1f5f9", marginBottom:8 }}>No Partners Onboarded Yet</div>
-            <div style={{ fontSize:13, color:"#475569", marginBottom:20, lineHeight:1.7, maxWidth:420, margin:"0 auto 20px" }}>
-              SafeFi is actively onboarding token projects. When a partner integrates,
-              their token will appear here with live pool stats and protection status.
-            </div>
-            <button onClick={onPartnerApply} style={{ display:"inline-flex", alignItems:"center", gap:8, background:"rgba(0,255,136,0.08)", border:"1px solid rgba(0,255,136,0.2)", borderRadius:10, padding:"10px 20px", color:"#00ff88", fontSize:13, fontWeight:600, cursor:"pointer" }}>→ Apply for Partner Onboarding</button>
-          </div>
-        ) : (
-          <div style={{ display:"grid", gridTemplateColumns:"repeat(auto-fill,minmax(280px,1fr))", gap:16 }}>
-            {PARTNERS.map((p, i) => (
-              <div key={i} style={{ background:"linear-gradient(135deg,#0f172a,#1e293b)", border:"1px solid rgba(0,255,136,0.15)", borderRadius:16, padding:20, position:"relative", overflow:"hidden" }}>
-                <div style={{ position:"absolute", top:0, left:0, right:0, height:3, background:"linear-gradient(90deg,#00d4ff,#00ff88)" }} />
-                <div style={{ display:"flex", alignItems:"center", gap:12, marginBottom:14 }}>
-                  <div style={{ width:42, height:42, borderRadius:12, background:"rgba(0,212,255,0.1)", border:"1px solid rgba(0,212,255,0.2)", display:"flex", alignItems:"center", justifyContent:"center", fontSize:20 }}>
-                    {p.logo || "🪙"}
-                  </div>
-                  <div>
-                    <div style={{ fontSize:15, fontWeight:700, color:"#f1f5f9" }}>{p.name}</div>
-                    <div style={{ fontSize:12, color:"#475569" }}>{p.symbol} · {p.chain}</div>
-                  </div>
-                  <div style={{ marginLeft:"auto", background:"rgba(0,255,136,0.1)", border:"1px solid rgba(0,255,136,0.25)", borderRadius:6, padding:"3px 8px", fontSize:11, color:"#00ff88", fontWeight:600 }}>
-                    ✓ LIVE
-                  </div>
-                </div>
-                <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:8, marginBottom:14 }}>
-                  {[
-                    { label:"Premium Rate", value:p.premiumRate, color:"#00d4ff" },
-                    { label:"Since", value:p.onboardedDate, color:"#ffd700" },
-                  ].map((stat,j) => (
-                    <div key={j} style={{ background:"#070d1a", borderRadius:8, padding:"8px 10px" }}>
-                      <div style={{ fontSize:11, color:"#475569", marginBottom:3 }}>{stat.label}</div>
-                      <div style={{ fontSize:13, fontWeight:600, color:stat.color }}>{stat.value}</div>
-                    </div>
-                  ))}
-                </div>
-                <div style={{ borderTop:"1px solid rgba(255,255,255,0.05)", paddingTop:12 }}>
-                  <div style={{ fontSize:11, color:"#475569", marginBottom:4 }}>Adapter Contract</div>
-                  <div style={{ fontSize:11, color:"#94a3b8", fontFamily:"monospace" }}>{p.adapterAddress ? p.adapterAddress.slice(0,18)+"..." : "Pending deployment"}</div>
-                </div>
-                {p.website && (
-                  <a href={p.website} target="_blank" rel="noreferrer" style={{ display:"block", marginTop:12, textAlign:"center", background:"rgba(0,212,255,0.08)", border:"1px solid rgba(0,212,255,0.2)", borderRadius:8, padding:"7px", fontSize:12, color:"#00d4ff", textDecoration:"none", fontWeight:600 }}>
-                    Visit Project →
-                  </a>
-                )}
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
+      <PartnerDirectory overview/>
 
     </div>
   );
@@ -798,7 +740,7 @@ function ClaimsTab({ onTrack }) {
 // ═══════════════════════════════════════════════════════════
 // APPLICATION EXPERIENCE CENTRES
 // ═══════════════════════════════════════════════════════════
-function VerificationCentre({ wallet }) {
+function VerificationCentre({ wallet, token }) {
   const base = "https://testnet.bscscan.com";
   const [receiptId, setReceiptId] = useState("");
   const [receiptResult, setReceiptResult] = useState("");
@@ -831,6 +773,7 @@ function VerificationCentre({ wallet }) {
   return <div style={{ animation:"fadeUp 0.4s ease" }}>
     <h1 style={{ fontSize:30, color:"#f1f5f9", marginBottom:8 }}>Verification Centre</h1>
     <p style={{ color:"#94a3b8", lineHeight:1.7, marginBottom:22 }}>Check the on-chain evidence before relying on a testnet claim. This page links to public records; it does not certify that a project is safe, audited, or eligible for payment.</p>
+    <PartnerDirectory key={token||"directory"} token={token}/>
     {wallet && <p style={{ color:"#00d4ff", marginBottom:18 }}>Connected wallet: {wallet}</p>}
     <Card accent="#00ff88" style={{ marginBottom:18 }}>
       <h2 style={{ color:"#e2e8f0", fontSize:17, marginBottom:8 }}>Check a purchase receipt</h2>
@@ -879,6 +822,7 @@ function BuyProtectedTab({ wallet, connectWallet, notify, onTrack }) {
   const [status, setStatus] = useState("");
   const [txHash, setTxHash] = useState("");
   const [confirmedPurchase, setConfirmedPurchase] = useState("");
+  const [partnerBlock,recheck]=usePartnerGate();
   const mockDex = "0xe81cfF4480b0Fc836962979fbb03B4e7e3529d3F";
   const word = (value) => BigInt(value).toString(16).padStart(64, "0");
   const addr = (value) => {
@@ -910,6 +854,13 @@ function BuyProtectedTab({ wallet, connectWallet, notify, onTrack }) {
     await ensureBscTestnet(provider);
     const accounts = await provider.request({ method:"eth_accounts" });
     if (!accounts.some((account) => account.toLowerCase() === wallet.toLowerCase())) throw new Error("The connected wallet account changed. Reconnect it first.");
+    if(to===CONTRACTS.protectedPurchaseRouter || data.startsWith("0x095ea7b3")){
+      const restriction=await checkPilot();
+      if(restriction) {recheck();throw Object.assign(Error(restriction),{partnerBlocked:true});}
+      const [active]=await provider.request({method:"eth_accounts"});
+      if(active?.toLowerCase()!==wallet.toLowerCase() || Number(await provider.request({method:"eth_chainId"}))!==97)
+        throw Error("Wallet changed.");
+    }
     const hash = await provider.request({ method:"eth_sendTransaction", params:[{ from:wallet, to, data }] });
     setTxHash(hash); setStatus(`${label} submitted. Waiting for confirmation…`);
     for (let i = 0; i < 60; i++) {
@@ -930,7 +881,7 @@ function BuyProtectedTab({ wallet, connectWallet, notify, onTrack }) {
     setBusy(true); setStatus(""); setTxHash("");
     try { await send(to, data, label); }
     catch (error) {
-      const message = error?.code === 4001 ? `${label} request cancelled in the wallet.` : walletErrorMessage(error);
+      const message = error?.partnerBlocked ? error.message : error?.code === 4001 ? `${label} request cancelled in the wallet.` : walletErrorMessage(error);
       setStatus(message); notify(message, "#ff4444");
     }
     finally { setBusy(false); }
@@ -946,7 +897,7 @@ function BuyProtectedTab({ wallet, connectWallet, notify, onTrack }) {
       if (minOut === 0n) throw new Error("Amount is too small.");
     }
   } catch (error) { amountError = error.message; }
-  const ready = wallet && balance !== null && executionBps !== null && !amountError && !busy;
+  const ready = !partnerBlock && wallet && balance !== null && executionBps !== null && !amountError && !busy;
 
   return (
     <div style={{ animation:"fadeUp 0.4s ease" }}>
@@ -956,6 +907,7 @@ function BuyProtectedTab({ wallet, connectWallet, notify, onTrack }) {
       </div>
 
       <div style={{ background:"rgba(255,215,0,0.08)", border:"1px solid rgba(255,215,0,0.28)", borderRadius:14, padding:"16px 18px", marginBottom:22, color:"#f8d775", fontSize:13, lineHeight:1.6 }}>
+        {partnerBlock && <p role="status" style={{marginBottom:10}}>{partnerBlock} <button className="sf-track" onClick={recheck}>Check again</button></p>}
         <strong>Testnet pilot only.</strong> This route uses mock TestUSDC and a mock DEX route with no monetary value. It is not a public mainnet product, has no real liquidity, and has not received an independent security audit.
       </div>
 
@@ -1020,219 +972,6 @@ function BuyProtectedTab({ wallet, connectWallet, notify, onTrack }) {
     </div>
   );
 }
-
-// ═══════════════════════════════════════════════════════════
-// PARTNER ONBOARDING TAB
-// ═══════════════════════════════════════════════════════════
-function PartnerTab({ wallet, notify, connectWallet }) {
-  const [step, setStep] = useState(0);
-  const [form, setForm] = useState({
-    projectName:"", tokenAddress:"", chain:"BNB Chain", website:"",
-    telegram:"", twitter:"", contactEmail:"", tokenType:"BEP-20",
-    premiumRate:"1500", description:""
-  });
-  const set = (k,v) => setForm(f=>({...f,[k]:v}));
-  const [submitted, setSubmitted] = useState(false);
-
-  const steps = ["Project Info","Token Details","Review & Sign"];
-
-  const chains = ["BNB Chain","Ethereum","Polygon"];
-  const tokenTypes = ["BEP-20","ERC-20"];
-
-  const handleSubmit = async () => {
-    if (!wallet) { notify("Connect wallet to sign onboarding request", "#ffd700"); return; }
-    if (!form.projectName || !form.tokenAddress) { notify("Fill all required fields", "#ff4444"); return; }
-    try {
-      const msg = `SafeFi Partner Onboarding Request\n\nProject: ${form.projectName}\nToken: ${form.tokenAddress}\nChain: ${form.chain}\nPremium Rate: ${form.premiumRate} bps\nWebsite: ${form.website}\nContact: ${form.contactEmail}\n\nBy signing this message I confirm I am an authorized representative of this project and agree to integrate the SafeFi protection protocol.`;
-      const sig = await window.ethereum.request({ method:"personal_sign", params:[msg, wallet] });
-
-      // Submit to Netlify Forms
-      const encode = (data) => Object.keys(data)
-        .map(k => encodeURIComponent(k) + "=" + encodeURIComponent(data[k] ?? ""))
-        .join("&");
-
-      const netlifyPayload = {
-        "form-name":   "partner-onboarding",
-        projectName:   form.projectName,
-        tokenAddress:  form.tokenAddress,
-        chain:         form.chain,
-        tokenType:     form.tokenType,
-        premiumRate:   (parseInt(form.premiumRate)/100) + "%",
-        website:       form.website || "",
-        telegram:      form.telegram || "",
-        twitter:       form.twitter || "",
-        contactEmail:  form.contactEmail,
-        description:   form.description || "",
-        walletAddress: wallet,
-        submittedAt:   new Date().toUTCString(),
-      };
-
-      const res = await fetch("/", {
-        method: "POST",
-        headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        body: encode(netlifyPayload),
-      });
-      console.log("Netlify form response:", res.status);
-
-      notify("Onboarding request signed and submitted!");
-      setSubmitted(true);
-    } catch(e) { notify("Signing failed: " + (e.message||e), "#ff4444"); }
-  };
-
-  if (submitted) return (
-    <div style={{ animation:"fadeUp 0.4s ease", maxWidth:680, margin:"0 auto" }}>
-      <Card accent="#00ff88" style={{ textAlign:"center", padding:56 }}>
-        <div style={{ fontSize:56, marginBottom:16 }}>🎉</div>
-        <h2 style={{ fontSize:24, color:"#00ff88", marginBottom:12 }}>Application Submitted!</h2>
-        <p style={{ color:"#475569", lineHeight:1.8, marginBottom:24 }}>
-          Your partner onboarding request has been signed and submitted. The SafeFi team will review your token, register the project, and enable the verified protected-transfer route on testnet.
-        </p>
-        <div style={{ background:"#070d1a", border:"1px solid #1e293b", borderRadius:14, padding:20, textAlign:"left", marginBottom:24 }}>
-          <div style={{ fontSize:12, color:"#475569", marginBottom:12, textTransform:"uppercase", letterSpacing:"0.1em" }}>What happens next</div>
-          {["SafeFi team reviews your token contract","Partner enables the protected-transfer route","0.1–0.2% explicit premium per protected transfer","Coverage receipt recorded for each protected transfer","Partner UI explains the opt-in route to users"].map((s,i)=>(
-            <div key={i} style={{ display:"flex", gap:10, marginBottom:10, alignItems:"flex-start" }}>
-              <span style={{ color:"#00ff88", fontWeight:700, flexShrink:0 }}>✓</span>
-              <span style={{ fontSize:13, color:"#94a3b8" }}>{s}</span>
-            </div>
-          ))}
-        </div>
-        <div style={{ fontSize:13, color:"#475569" }}>Questions? Contact us at <span style={{ color:"#00d4ff" }}>partners@safefi.io</span></div>
-      </Card>
-    </div>
-  );
-
-  return (
-    <div style={{ animation:"fadeUp 0.4s ease", maxWidth:720, margin:"0 auto" }}>
-
-      {/* Hidden Netlify form — required for Netlify to detect the form */}
-      <form name="partner-onboarding" data-netlify="true" data-netlify-honeypot="bot-field" hidden>
-        <input type="hidden" name="form-name" value="partner-onboarding" />
-        <input name="projectName" /><input name="tokenAddress" /><input name="chain" />
-        <input name="tokenType" /><input name="premiumRate" /><input name="website" />
-        <input name="telegram" /><input name="twitter" /><input name="contactEmail" />
-        <textarea name="description"></textarea><input name="walletAddress" />
-        <input name="signature" /><input name="submittedAt" />
-      </form>
-
-      <div style={{ marginBottom:28 }}>
-        <h1 style={{ fontSize:30, fontWeight:700, color:"#f1f5f9", letterSpacing:"-0.02em", marginBottom:6 }}>Partner <span style={{ background:"linear-gradient(90deg,#00d4ff,#00ff88)", WebkitBackgroundClip:"text", WebkitTextFillColor:"transparent" }}>Onboarding</span></h1>
-          <p style={{ color:"#475569", fontSize:14 }}>Integrate SafeFi protection without changing your token — partners opt into the verified protected-transfer route.</p>
-      </div>
-
-      {/* Benefits banner */}
-      <div style={{ display:"grid", gridTemplateColumns:"repeat(3,1fr)", gap:12, marginBottom:28 }}>
-        {[{icon:"🛡️",title:"Protected route",desc:"Partner opts into the router"},{icon:"💰",title:"Explicit premium",desc:"0.1–0.2% configured fee"},{icon:"⚡",title:"Receipt-backed",desc:"Coverage evidence is recorded"}].map((b,i)=>(
-          <div key={i} style={{ background:"#0f172a", border:"1px solid rgba(0,212,255,0.1)", borderRadius:14, padding:16, textAlign:"center" }}>
-            <div style={{ fontSize:24, marginBottom:6 }}>{b.icon}</div>
-            <div style={{ fontSize:13, fontWeight:600, color:"#e2e8f0", marginBottom:4 }}>{b.title}</div>
-            <div style={{ fontSize:12, color:"#475569" }}>{b.desc}</div>
-          </div>
-        ))}
-      </div>
-
-      <Steps steps={steps} current={step} />
-
-      {/* Step 0 — Project Info */}
-      {step===0 && (
-        <Card accent="#00d4ff">
-          <CardTitle sub="Tell us about your project">Step 1 — Project Information</CardTitle>
-          <Input label="Project Name" value={form.projectName} onChange={v=>set("projectName",v)} placeholder="e.g. MyDeFi Token" required />
-          <Input label="Website" value={form.website} onChange={v=>set("website",v)} placeholder="https://yourproject.io" />
-          <Input label="Telegram" value={form.telegram} onChange={v=>set("telegram",v)} placeholder="https://t.me/yourproject" />
-          <Input label="Twitter / X" value={form.twitter} onChange={v=>set("twitter",v)} placeholder="https://x.com/yourproject" />
-          <Input label="Contact Email" value={form.contactEmail} onChange={v=>set("contactEmail",v)} placeholder="contact@yourproject.io" required />
-          <div style={{ marginBottom:16 }}>
-            <label style={{ display:"block", fontSize:12, color:"#64748b", letterSpacing:"0.08em", textTransform:"uppercase", marginBottom:6 }}>Project Description</label>
-            <textarea value={form.description} onChange={e=>set("description",e.target.value)} placeholder="Brief description of your project..." style={{ width:"100%", background:"#070d1a", border:"1px solid #1e293b", borderRadius:10, padding:"11px 14px", color:"#e2e8f0", fontSize:13, fontFamily:"DM Mono, monospace", outline:"none", height:90, resize:"vertical" }} />
-          </div>
-          <Btn onClick={()=>{ if(!form.projectName||!form.contactEmail){notify("Fill required fields","#ff4444");return;} setStep(1); }} color="#00d4ff" full>Continue →</Btn>
-        </Card>
-      )}
-
-      {/* Step 1 — Token Details */}
-      {step===1 && (
-        <Card accent="#a855f7">
-          <CardTitle sub="Your token contract details">Step 2 — Token Details</CardTitle>
-          <Input label="Token Contract Address" value={form.tokenAddress} onChange={v=>set("tokenAddress",v)} placeholder="0x..." required />
-          <Select label="Blockchain" value={form.chain} onChange={v=>set("chain",v)} options={chains} />
-          <Select label="Token Standard" value={form.tokenType} onChange={v=>set("tokenType",v)} options={tokenTypes} />
-          <div style={{ marginBottom:16 }}>
-            <label style={{ display:"block", fontSize:12, color:"#64748b", letterSpacing:"0.08em", textTransform:"uppercase", marginBottom:6 }}>Premium Rate (basis points)</label>
-            <div style={{ display:"flex", gap:8 }}>
-              {[{v:"1000",l:"0.10%"},{v:"1500",l:"0.15%"},{v:"2000",l:"0.20%"}].map(opt=>(
-                <div key={opt.v} onClick={()=>set("premiumRate",opt.v)} style={{ flex:1, background: form.premiumRate===opt.v?"rgba(168,85,247,0.15)":"#070d1a", border:`2px solid ${form.premiumRate===opt.v?"#a855f7":"#1e293b"}`, borderRadius:10, padding:"12px 8px", textAlign:"center", cursor:"pointer", transition:"all 0.2s" }}>
-                  <div style={{ fontSize:18, fontWeight:700, color: form.premiumRate===opt.v?"#a855f7":"#475569" }}>{opt.l}</div>
-                  <div style={{ fontSize:11, color:"#475569", marginTop:2 }}>{opt.v} bps</div>
-                </div>
-              ))}
-            </div>
-          </div>
-          <div style={{ background:"#070d1a", border:"1px solid #1e293b", borderRadius:12, padding:14, marginBottom:20, fontSize:12, color:"#475569", lineHeight:1.8 }}>
-            SafeFi does not require partners to rewrite their token. Your frontend calls the verified ProtectedTransferRouter after the user approves the token amount; the router sends the net amount, forwards the explicit premium, and records a coverage receipt.
-          </div>
-          <div style={{ display:"flex", gap:12 }}>
-            <Btn onClick={()=>setStep(0)} color="#475569">← Back</Btn>
-            <Btn onClick={()=>{ if(!form.tokenAddress){notify("Enter token address","#ff4444");return;} setStep(2); }} color="#a855f7" full>Continue →</Btn>
-          </div>
-        </Card>
-      )}
-
-      {/* Step 2 — Review */}
-      {step===2 && (
-        <Card accent="#00ff88">
-          <CardTitle sub="Review your application before signing">Step 3 — Review & Sign</CardTitle>
-          <div style={{ background:"#070d1a", borderRadius:14, padding:20, marginBottom:20 }}>
-            {[
-              ["Project", form.projectName], ["Token Address", truncate(form.tokenAddress)],
-              ["Chain", form.chain], ["Token Type", form.tokenType],
-              ["Premium Rate", `${parseInt(form.premiumRate)/100}% (${form.premiumRate} bps)`],
-              ["Website", form.website||"—"], ["Contact", form.contactEmail],
-            ].map(([k,v],i)=>(
-              <div key={i} style={{ display:"flex", justifyContent:"space-between", padding:"10px 0", borderBottom:i<6?"1px solid rgba(255,255,255,0.04)":"none" }}>
-                <span style={{ fontSize:13, color:"#475569" }}>{k}</span>
-                <span style={{ fontSize:13, color:"#e2e8f0", fontFamily:"monospace" }}>{v}</span>
-              </div>
-            ))}
-          </div>
-          {!wallet ? (
-            <div>
-              <p style={{ color:"#ffd700", fontSize:13, marginBottom:12 }}>⚠️ Connect your wallet to sign this application</p>
-              <Btn onClick={connectWallet} color="#00d4ff" full>Connect Wallet</Btn>
-            </div>
-          ) : (
-            <div>
-              <p style={{ color:"#475569", fontSize:13, marginBottom:16, lineHeight:1.7 }}>By signing you confirm you are an authorized representative of this project and agree to the SafeFi integration terms.</p>
-              <div style={{ display:"flex", gap:12 }}>
-                <Btn onClick={()=>setStep(1)} color="#475569">← Back</Btn>
-                <Btn onClick={handleSubmit} color="#00ff88" full>Sign & Submit Application →</Btn>
-              </div>
-            </div>
-          )}
-        </Card>
-      )}
-    </div>
-  );
-}
-
-// ═══════════════════════════════════════════════════════════
-// PARTNER CONFIG — add new partners here after deployment
-// ═══════════════════════════════════════════════════════════
-const PARTNERS = [
-  // Each entry = one integrated partner token
-  // Add real partners here as they onboard
-  // {
-  //   name: "ExampleToken",
-  //   symbol: "EXT",
-  //   chain: "BNB Chain",
-  //   tokenAddress: "0x...",
-  //   adapterAddress: "0x...",
-  //   premiumRate: "0.15%",
-  //   website: "https://example.io",
-  //   telegram: "https://t.me/example",
-  //   onboardedDate: "Mar 2026",
-  //   logo: "🪙",
-  // },
-];
 
 // ═══════════════════════════════════════════════════════════
 // CONTRACTS TAB

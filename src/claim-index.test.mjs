@@ -300,3 +300,120 @@ test("there is no public report reader and failed storage or chain reads never r
   assert.doesNotMatch(await response.text(),/do not expose|signature|0x/);
   assert.equal(env.records.size,0);
 });
+
+import { application, partnerId, partnerMessage, policyVersion, factors, riskOf } from "./partner-policy.mjs";
+import { handlePartners } from "./partner-service.mjs";
+import { disableData, routerABI, routeRestriction } from "./partner-route.mjs";
+const details97={chain:97,policy:policyVersion,accepted:true,issued:at,token:pilot.partnerToken,
+  name:"Synthetic Token",symbol:"SYN",website:"https://project.example",email:"private@project.example",
+  entity:"Pilot association",control:"Three independent signers",treasury:"Two signers required",
+  liquidity:"Testnet mock liquidity only",audit:"No independent audit to date",permissions:"Issuer can mint tokens",
+  plan:"Review test purchases via the approved integration"};
+const green=Object.fromEntries(Object.keys(factors).map(k=>[k,"clear"]));
+const decision97={reason:"Private decision for the test record",evidence:"Internal notes on reviewed documents",identity:true,confirm:true,checks:green};
+async function partnerSetup(admin=Wallet.createRandom(),applicant=Wallet.createRandom()){
+  const auth=await setupAdmin(admin);
+  const {env,ask}=auth;
+  Object.assign(env,{applications:memoryStore(),partners:memoryStore(),checkCode:async()=>true});
+  const sendPublic=(payload,path="",source=origin)=>handlePartners(new Request(origin+"/.netlify/functions/partners"+path,{
+    method:payload?"POST":"GET",headers:{origin:source,"content-type":"application/json"},body:payload?JSON.stringify(payload):undefined
+  }),env);
+  async function signPartner(who=applicant){
+    const data=application({...details97,wallet:who.address},at);
+    return {application:data,signature:await who.signMessage(partnerMessage(data,origin))};
+  }
+  const body=await signPartner(),key=partnerId(body.application);
+  const decide=(revision,decision,changes={})=>ask("partnerDecision",{key,revision,decision,...decision97,...changes});
+  return {...auth,sendPublic,signPartner,body,key,decide};
+}
+test("partner submissions are signed, time-bound, idempotent and private",async()=>{
+  const {body,sendPublic,send,ask,key,env}=await partnerSetup();
+  const alter=changes=>sendPublic({...body,application:{...body.application,...changes}});
+  assert.equal((await alter({name:"Tampered"})).status,403);
+  for(const patch of [{chain:56},{accepted:false},{issued:at-601},{website:"javascript:alert(1)"},{token:"0x123"}])
+    assert.equal((await alter(patch)).status,400);
+  assert.equal((await sendPublic(body,"","https://example.org")).status,403);
+  assert.equal((await sendPublic(body)).status,201);
+  assert.equal((await (await sendPublic(body)).json()).duplicate,true);
+  assert.equal(env.applications.data.size,1);
+  for(const action of ["partnerQueue","partnerDetail","partnerDecision"])assert.equal((await send(action,{key})).status,401);
+  const page=await (await ask("partnerQueue")).json();
+  assert.equal(page.rows[0].status,"submitted");assert.equal(page.rows.length,1);
+  assert.equal((await (await ask("partnerDetail",{key})).json()).data.email,details97.email);
+  assert.deepEqual(await (await sendPublic()).json(),{entries:[]});
+  env.now=at+1000;
+  assert.equal((await ask("partnerDetail",{key})).status,401);
+});
+test("partner risk uses four grades, missing evidence blocks approval and rejection is private",async()=>{
+  const {decide,sendPublic,body}=await partnerSetup();await sendPublic(body);
+  for(const [v,grade] of Object.entries({clear:"green",watch:"blue",limit:"yellow",unknown:"yellow",critical:"red"}))
+    assert.equal(riskOf({...green,liquidity:v}),grade);
+  assert.equal((await decide(0,"approve")).status,409);
+  assert.equal((await decide(0,"start")).status,200);
+  assert.equal((await decide(1,"assess",{checks:{...green,liquidity:"unknown"}})).status,200);
+  for(const patch of [{checks:{...green,contract:"critical"}},{checks:{...green,market:"unknown"}},{identity:false},{confirm:false},{reason:""},{checks:{}}])
+    assert.ok([400,409].includes((await decide(2,"approve",patch)).status));
+  assert.equal((await decide(2,"reject")).status,200);
+  assert.deepEqual(await (await sendPublic()).json(),{entries:[]});
+  assert.equal((await decide(3,"reopen")).status,200);
+});
+test("only one verified listing per token, stale edits conflict, private evidence never reaches public JSON or SVG",async()=>{
+  const {env,body,decide,sendPublic,signPartner,ask,key}=await partnerSetup();
+  await sendPublic(body);await decide(0,"start");
+  env.checkCode=async()=>false;
+  assert.equal((await decide(1,"approve")).status,409);
+  env.checkCode=async()=>true;
+  const saves=await Promise.all([decide(1,"approve"),decide(1,"approve")]);
+  assert.deepEqual(saves.map(r=>r.status).sort(),[200,409]);
+  const alt=await signPartner(Wallet.createRandom());await sendPublic(alt);
+  const otherKey=partnerId(alt.application);
+  await decide(2,"start",{key:otherKey});
+  assert.equal((await decide(3,"approve",{key:otherKey})).status,409);
+  const read=tail=>sendPublic(null,"?token="+details97.token+tail);
+  assert.equal((await (await read("")).json()).entry.rating,"green");
+  const svg=await read("&format=badge");assert.match(svg.headers.get("Content-Type"),/svg/);
+  assert.match(await svg.text(),/Partner verified/);
+  assert.equal((await decide(3,"reassess",{checks:{...green,controls:"watch"}})).status,200);
+  assert.equal((await (await read("")).json()).entry.rating,"blue");
+  assert.equal((await decide(4,"reassess",{checks:{...green,controls:"limit"}})).status,200);
+  assert.match(await (await read("&format=badge")).text(),/Restricted/);
+  for(const x of [await sendPublic(),await read(""),await read("&format=badge")]){
+    assert.match(x.headers.get("cache-control"),/no-store/);
+    const view=await x.text();
+    for (const secret of [details97.email,details97.entity,decision97.reason,decision97.evidence,body.application.wallet,key,body.signature])
+      assert.equal(view.includes(secret),false);
+  }
+  assert.equal((await decide(5,"suspend",{confirm:false})).status,400);
+  assert.equal((await decide(5,"suspend")).status,200);
+  const suspended=(await (await read("")).json()).entry;
+  assert.equal(suspended.rating,"red");assert.equal(suspended.status,"suspended");
+  assert.match(await (await read("&format=badge")).text(),/Suspended/);
+  assert.match(routeRestriction(suspended,{enabled:true}),/blocked/);
+  assert.equal((await decide(6,"restore",{identity:false})).status,400);
+  assert.equal((await decide(6,"restore")).status,200);
+  const restored=await (await ask("partnerDetail",{key})).json();
+  assert.equal(restored.summary.status,"approved");assert.equal(restored.history.length,6);
+  assert.equal(restored.history[4].actor,env.admin);
+  assert.equal((await (await sendPublic()).json()).entries.length,1);
+});
+test("guardian cannot self-approve, and a storage failure never confirms onboarding",async()=>{
+  const admin=Wallet.createRandom();
+  const {body,env,decide,sendPublic}=await partnerSetup(admin,admin);
+  await sendPublic(body);await decide(0,"start");
+  assert.equal((await decide(1,"approve")).status,403);
+  env.applications.setJSON=async()=>{throw Error("private storage error");};
+  const failed=await sendPublic(body);assert.equal(failed.status,503);
+  assert.doesNotMatch(await failed.text(),/private storage error/);
+});
+test("route suspension preserves the existing path, tokens, DEX and rate and can only disable",()=>{
+  const route={enabled:true,configured:true,owner:guardian,payment:pilot.testUSDC,dex:other,rate:1000n,
+    token:pilot.partnerToken,path:[pilot.testUSDC,pilot.partnerToken]};
+  const args=routerABI.decodeFunctionData("setIntegration",disableData(route));
+  assert.deepEqual([...args.slice(0,4)],[route.token,route.payment,route.dex,route.rate]);
+  assert.deepEqual([...args[4]],route.path);assert.equal(args[5],false);
+  assert.throws(()=>disableData({...route,owner:other}));
+  assert.throws(()=>disableData({...route,enabled:false}));
+  assert.throws(()=>disableData({...route,path:[]}));
+  assert.equal(routeRestriction(null,route),"");
+  assert.match(routeRestriction({rating:"green",status:"approved"},{...route,paused:true}),/unavailable/);
+});

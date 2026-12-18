@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
+import { partnerAdmin } from "./partner-service.mjs";
 import { isHexString, verifyMessage } from "ethers";
 import { challengeTTL, guardian, moves, recommendation, sessionTTL, signInMessage, statuses } from "./admin-policy.mjs";
 import { normalize, reference, same, statement, validateReceipt } from "./claim-request.mjs";
@@ -135,6 +136,7 @@ export async function handleAdmin(request,options) {
       await env.sessions.setJSON(key,{revoked:true});
       return reply(200,{locked:true});
     }
+    if(["partnerQueue","partnerDetail","partnerDecision"].includes(body?.action)) return await partnerAdmin(body,env);
     if(body?.action==="queue") return await queue(env,body);
     if(body?.action==="detail" || body?.action==="review") return await review(body,env);
     return fail(400,"Unknown operation.");
