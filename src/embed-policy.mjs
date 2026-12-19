@@ -1,5 +1,5 @@
 import { getAddress, isHexString, Interface, ZeroAddress } from "ethers";
-import { contracts, interfaces, calculateQuote } from "./safefi-pilot.mjs";
+import { contracts, interfaces, calculateQuote, partnerOffer } from "./safefi-pilot.mjs";
 import { canIssue } from "./partner-policy.mjs";
 import { directory, readRoute, pilotRestriction } from "./partner-route.mjs";
 import { rpcClient, logEndpoint } from "./claim-index.mjs";
@@ -57,16 +57,20 @@ export function listing(token,record){
       reason:"New purchases are blocked. You can still check an existing receipt."};
   }
   return {...identity,label:record.rating==="green"?"Verified":"Enhanced monitoring",tone:record.rating,
-    pilot:demo,reason:demo?"":"This token has no SafeFi checkout yet. A partner review alone does not enable purchases."};
+    pilot:demo,eligible:true};
 }
 
 export async function embedStatus(config,lookup=directory,rpc=rpcClient(logEndpoint)){
   const {token,type}=config;
   const entry=await lookup(token);
   const status=listing(token,entry);
-  if(type!=="protection"||!status.pilot)return status;
+  if(type!=="protection"||(!status.pilot&&!status.eligible))return status;
   try{
     const route=await readRoute(token,rpc);
+    if(!status.pilot){
+      if(!route.enabled||route.paused)return {...status,reason:"Testnet checkout is not active for this token."};
+      return {...status,...await partnerOffer(entry,route,rpc)};
+    }
     const reason=pilotRestriction(entry,route);
     if(reason)return {...status,reason};
     const read=async(target,abi,name,args=[])=>{
@@ -80,24 +84,30 @@ export async function embedStatus(config,lookup=directory,rpc=rpcClient(logEndpo
       read(contracts.router,interfaces.router,"coverageRegistry")
     ]);
     if(registry!==contracts.registry||!bps||!liquidity)throw Error();
-    return {...status,bps,liquidity,block:route.block};
-  }catch{return {...status,reason:"We could not confirm the pilot route. Retry before buying."};}
+    return {...status,bps,liquidity,block:route.block,token,dex:contracts.dex,decimals:6};
+  }catch{return {...status,reason:"Checkout unavailable. Check the test route and inventory."};}
 }
 
 export function purchaseLink(token,input,status){
-  if(token!==contracts.partner||!status.pilot||status.reason||!status.bps||!status.liquidity)return {};
+  if(status.reason||!status.bps||!status.liquidity)return {};
+  if(token===contracts.partner?!status.pilot:(!status.eligible||status.token!==token||!status.dex))return {};
   try{
-    const quote=calculateQuote(input,status.bps);
-    if(quote.expected>status.liquidity)return {error:"Amount exceeds available mock tokens."};
+    const quote=calculateQuote(input,status.bps,status.decimals);
+    if(quote.expected>status.liquidity)return {error:"Amount exceeds test inventory."};
     return {quote,url:site+"/#buy/"+token+"/"+input};
   }catch{return {error:"Use 0.001 or more, with up to 6 decimals."};}
 }
-export function checkoutAmount(hash){
-  const m=/^#buy\/(0x[a-fA-F0-9]{40})\/([0-9.]{1,16})$/.exec(hash);
-  if(!m||tokenAddress(m[1])!==contracts.partner)return null;
-  try{calculateQuote(m[2],10000n);return m[2];}catch{return null;}
+export function checkoutRoute(hash){
+  const m=/^#buy\/(0x[a-fA-F0-9]{40})(?:\/([0-9.]{1,16}))?$/.exec(hash);
+  const token=tokenAddress(m?.[1]);
+  if(!token)return null;
+  const amount=m[2]||"10";
+  try{calculateQuote(amount,10000n);return {token,amount};}catch{return null;}
 }
-
+export function checkoutAmount(hash){
+  const parsed=checkoutRoute(hash);
+  return parsed?.token===contracts.partner?parsed.amount:null;
+}
 export function receiptMatches(r,token,key){
   return isHexString(key,32)&&r?.version===1&&r.chainId===97&&r.registry===contracts.registry&&
     r.settlement===contracts.settlement&&r.paymentToken===contracts.payment&&r.partnerToken===token&&

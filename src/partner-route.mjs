@@ -63,7 +63,7 @@ export async function disableIntegration(provider,token) {
   if(!provider) throw Error("Open the guardian wallet first.");
   const rpc=(method,params=[])=>provider.request({method,params});
   const [route,record]=await Promise.all([readRoute(token,rpc),directory(token)]);
-  if(record?.status!=="suspended" || !same((await rpc("eth_accounts"))?.[0],guardian) || Number(await rpc("eth_chainId"))!==97)
+  if(!record || canIssue(record) || !["suspended","approved"].includes(record.status) || !same((await rpc("eth_accounts"))?.[0],guardian) || Number(await rpc("eth_chainId"))!==97)
     throw Error("Confirm suspension and the BSC Testnet guardian account first.");
   const tx={to:pilot.protectedPurchaseRouter,from:guardian,data:disableData(route)};
   await rpc("eth_call",[tx,"latest"]);

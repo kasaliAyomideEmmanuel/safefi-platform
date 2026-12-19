@@ -59,11 +59,12 @@ function Receipt({receipt:r}){
     <div className="dc-row"><h3>Receipt verified</h3><span className="dc-tag">{states[r.status]}</span></div>
     <p role="status">Registry and settlement checked at finalized block {r.finalizedBlock.toLocaleString()} · {date(r.asOf)}</p>
     {r.settlementPaused&&<p className="dc-note">Settlement was paused at this block.</p>}
-    <div className="dc-figures">{[["Gross",fmt(r.gross)+" TestUSDC"],["Premium",fmt(r.premium)+" TestUSDC"],["Net purchase",fmt(r.net)+" TestUSDC"],["Tokens received",fmt(r.tokensReceived)+" mock"]].map(([k,v])=><div key={k}><small>{k}</small><b>{v}</b></div>)}</div>
+    <div className="dc-figures">{[["Gross",fmt(r.gross)+" TestUSDC"],["Premium",fmt(r.premium)+" TestUSDC"],["Net purchase",fmt(r.net)+" TestUSDC"],["Tokens received",r.outputDecimals==null?r.tokensReceived+" base units":formatUnits(r.tokensReceived,r.outputDecimals)]].map(([k,v])=><div key={k}><small>{k}</small><b>{v}</b></div>)}</div>
     <div className="dc-row"><span>{r.approvals} of 2 monitor approvals</span>
       <b>{r.payout?fmt(r.payout.amount)+" TestUSDT paid":"No payout recorded"}</b></div>
     <p>Purchased {date(r.purchasedAt)}<br/>Window ends {date(r.expiresAt)}</p>
     <div className="dc-ref"><div><small>Coverage ID</small><code>{r.coverageId}</code></div><Copy value={r.coverageId}/></div>
+    <Reference label="Partner token" value={r.partnerToken}/>
     <Reference label="Purchase transaction" kind="tx" value={r.transactionHash}/>
     <Reference label="Recipient" value={r.recipient}/>
     {r.payout&&<Reference label="Payout transaction" kind="tx" value={r.payout.transactionHash}/>}
@@ -152,10 +153,26 @@ function Start(){
     </section>
     <div className="dc-flow">{[["01","Approve","Allow the exact TestUSDC amount.","examples"],["02","Purchase","Send the net amount through the mock DEX.","contracts"],["03","Verify","Match the registry event and settlement.","verify"]].map(([n,label,detail,page])=><a key={n} href={href(page)}><small>{n} / 03</small><h3>{label} ↗</h3><p>{detail}</p></a>)}</div>
     <a className="dc-plain" href="#developers/embeds">Add a badge or protection widget to your website →</a>
+    <details><summary>Enable your own partner token</summary><SetupGuide/></details>
     <Quote/>
     <Heading title="Partner starter kit">Download the browser adapter and contract interfaces for chain 97. <a href="#developers/examples">See the integration example →</a></Heading>
     <Kit/>
-    <p className="dc-note">This unaudited pilot uses mock assets with no monetary value. Only the configured test token is supported. Approval of a partner application does not enable a new token route.</p>
+    <p className="dc-note">This unaudited pilot uses mock assets with no monetary value. Approved partners can connect their own BSC Testnet token after the team, exchange and inventory checks.</p>
+  </>;
+}
+function SetupGuide(){
+  return <>
+    <h3>From approval to checkout</h3>
+    <ol className="dc-steps">{[
+      ["Apply with your token","Use a dedicated team wallet and a standard, transferable BSC Testnet ERC-20 with 0–18 decimals. Avoid transfer fees, rebasing and restrictive transfer rules. Use only disposable test assets."],
+      ["Complete the team review","SafeFi registers the applicant wallet and document digests. Compare the agreed declaration file locally and sign from that wallet. SafeFi confirms KYC only after completing its checks."],
+      ["Link the test exchange","SafeFi deploys a dedicated exchange and links it with purchases disabled. Save the deployment address. Only the registered router can swap against this inventory."],
+      ["Supply test inventory","Open the partner dashboard and send test tokens to the checked exchange. There is no withdrawal function. Anyone can mint TestUSDC, so never send assets of value."],
+      ["Activate and embed","SafeFi checks inventory and enables the route in the owner wallet. Enter your token in Badges & widget and paste the HTML into your website. The widget opens SafeFi for approval and purchase."],
+      ["Verify the first receipt","Start with 10 TestUSDC. The premium is 0.01 and the exchange returns one token per net TestUSDC, rounded down to your token’s precision. Verify the receipt and token address after finality."]
+    ].map(([title,body],i)=><li key={title}><span>{i+1}</span><div><h3>{title}</h3><p>{body}</p></div></li>)}</ol>
+    <div className="dc-actions"><a href="#partner">Apply with a token →</a><a href="#partner/dashboard">Partner dashboard →</a><a href="#developers/embeds">Widget builder →</a></div>
+    <p className="dc-note">A green or blue review and an active route are required. Restriction or suspension stops website purchases. SafeFi must separately disable the on-chain route. Prior receipts remain visible.</p>
   </>;
 }
 function Testnet(){
@@ -168,6 +185,7 @@ function Testnet(){
     ["Prepare your own integration",<>Submit a <a href="#partner">signed partner application</a> with your testnet contract and security disclosures. Track the review in the <a href="#partner/dashboard">partner dashboard</a>. Separate technical onboarding, an active TAD registration, an enabled route and receipt tracking are required before a new token can use this checkout.</>]
   ];
   return <>
+    <SetupGuide/>
     <Heading title="Run your first test purchase">Allow a few minutes and keep enough tBNB for each wallet confirmation. This guide uses the existing SafeFi pilot token.</Heading>
     <ol className="dc-steps">{steps.map(([name,body],i)=><li key={name}><span>{i+1}</span><div><h3>{name}</h3><p>{body}</p></div></li>)}</ol>
     <div className="dc-actions"><a className="dc-primary" href="#buy">Open Buy Protected →</a><a href="#developers/examples">Build your own interface →</a></div>
@@ -193,8 +211,8 @@ function Api(){
       ["version, chainId, registry, settlement","Expect version 1, chain 97 and the pinned pilot addresses."],
       ["coverageId, transactionHash, purchaseBlock","Immutable receipt ID, original purchase hash and block number."],
       ["asOf, finalizedBlock, purchasedAt, expiresAt","Block time, block height, purchase time and 30-day deadline. Times are Unix seconds."],
-      ["partnerToken, paymentToken, purchaser, recipient","Match the mock asset pair and intended wallets. Only the recipient can file a report."],
-      ["gross, premium, net, tokensReceived, decimals","Amounts are integer strings in base units. Divide by 10⁶ for this pilot. Gross, premium and net use TestUSDC. Output uses the mock partner token."],
+      ["partnerToken, paymentToken, purchaser, recipient","Match your partner token, TestUSDC and intended wallets. Only the recipient can file a report."],
+      ["gross, premium, net, tokensReceived, decimals, outputDecimals","Integer strings in base units. TestUSDC uses 6 decimals. Format tokensReceived with outputDecimals, or display raw base units when unavailable."],
       ["status","open = unspent and within the window. pending = a monitor attested. paid = settlement confirmed. expired = window closed unpaid. Private submissions are excluded."],
       ["approvals, settlementPaused, payout","Highest approval count on a single claim ID, pause flag, and either null or an object with token, amount and transactionHash. The payout token is mock TestUSDT."]
     ].map(([k,v])=><div key={k}><dt><code>{k}</code></dt><dd>{v}</dd></div>)}</dl>
@@ -213,6 +231,7 @@ import { quote, approveExact, buy, verifyCoverage } from "./safefi-pilot.mjs";
 
 // Example HTML below. Wire each step to a separate user action.
 const el = id => document.getElementById(id);
+const partner = "${contracts.partner}"; // Replace with your approved chain 97 token.
 let shown, hash;
 async function run(action) {
   const buttons = document.querySelectorAll("#pilot button");
@@ -223,14 +242,14 @@ async function run(action) {
 }
 el("quote").onclick = () => run(async () => {
   shown = undefined;
-  shown = await quote(window.ethereum, "10");
+  shown = await quote(window.ethereum, "10", partner);
   const units = n => formatUnits(n, 6);
   return [
     "Recipient " + shown.owner,
     "Gross TestUSDC " + units(shown.gross),
     "Premium TestUSDC " + units(shown.premium),
-    "Expected tokens " + units(shown.expected),
-    "Minimum tokens " + units(shown.minimum),
+    "Expected tokens " + formatUnits(shown.expected, shown.decimals),
+    "Minimum tokens " + formatUnits(shown.minimum, shown.decimals),
     "Allowance TestUSDC " + units(shown.allowance)
   ].join("\\n");
 });
@@ -249,7 +268,7 @@ el("buy").onclick = () => run(async () => {
 });
 el("verify").onclick = () => run(async () => {
   if (!hash) throw Error("No submitted purchase");
-  const r = await verifyCoverage(hash);
+  const r = await verifyCoverage(hash, partner);
   return r.coverageId + " · " + r.status;
 });`;
 const html=`<section id="pilot">
@@ -263,7 +282,7 @@ const html=`<section id="pilot">
 <script type="module" src="/main.js"></script>`;
 function Examples(){
   return <>
-    <Heading title="Integration examples">Use the downloadable adapter in an existing browser project with an ES module bundler such as Vite. It is restricted to the SafeFi mock route. Importing it sends no requests.</Heading>
+    <Heading title="Integration examples">Use the downloadable adapter in an existing browser project with an ES module bundler such as Vite. The default example uses the demo token. For a live testnet integration, pass your approved contract to both quote and verifyCoverage. Importing the adapter sends no requests.</Heading>
     <Kit/>
     <Code title="Terminal · in your app">{'npm install ethers@6.17.0'}</Code>
     <h3>1. Add a test checkout</h3>
@@ -276,7 +295,7 @@ function Examples(){
     <h3>3. Verify before updating your interface</h3>
     <p>Save the submitted hash, including across reloads in your own app. A mined receipt can take time to finalize. If the API returns 404, wait and retry verification. If a transaction reverts or a user cancels, show the failure and request a new quote. Never trigger automatic purchases.</p>
     <Code title="Read-only · verify an existing receipt">{'import { verifyCoverage } from "./safefi-pilot.mjs";\nconst r = await verifyCoverage("'+samples[0][1]+'");\nconsole.log(r.coverageId, r.status, r.payout);'}</Code>
-    <p className="dc-note">This sample uses the connected account as both buyer and recipient. Use only the test token addresses supplied. No mainnet transactions, unlimited allowances or private keys are needed.</p>
+    <p className="dc-note">This sample uses the connected account as both buyer and recipient. Only use disposable BSC Testnet tokens. No mainnet transactions, unlimited allowances or private keys are needed.</p>
   </>;
 }
 function Contracts(){
@@ -287,7 +306,7 @@ function Contracts(){
     <h3>Router call</h3>
     <Code title="Solidity signature">{interfaces.router[0]}</Code>
     <p>Pass the supported token, intended recipient, gross TestUSDC base units, minimum output in partner base units and deadline in Unix seconds. The site uses 20 minutes and a 2% mock output tolerance. Approve the router as spender. Approval or a direct transfer alone creates no receipt.</p>
-    <p>Read <code>paused()</code>, <code>integrations(token)</code>, <code>getPath(token)</code> and <code>coverageRegistry()</code>. Match the chain, rate, token pair, router, registry and mock DEX against the kit. The pilot charges floor(gross × 1,000 / 1,000,000) base units. A zero premium reverts.</p>
+    <p>Read <code>paused()</code>, <code>integrations(token)</code>, <code>getPath(token)</code> and <code>coverageRegistry()</code>. The kit checks the chain, rate, token pair, router and registry. Each partner has a separate exchange with verified code, token pair and precision. The demo uses the original mock DEX. The pilot charges floor(gross × 1,000 / 1,000,000) base units. A zero premium reverts.</p>
     <h3>Event sequence</h3>
     <p>Filter by chain and emitting contract before decoding topics. The registry event precedes the router event within the same transaction. Count the coverage ID only once. Check confirmations and handle replaced or removed logs.</p>
     <Code title="Registry → router → settlement">{[interfaces.registry[0],interfaces.router.at(-1),...interfaces.settlement.slice(2)].join("\n\n")}</Code>

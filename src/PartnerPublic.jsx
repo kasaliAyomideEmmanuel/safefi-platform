@@ -5,6 +5,7 @@ import { same } from "./claim-request.mjs";
 import { application, badgePath, canIssue, partnerFields, partnerId, partnerMessage, partnerRef, policyText, policyVersion, ratings } from "./partner-policy.mjs";
 import { checkPilot, directory, partnerService, readRoute } from "./partner-route.mjs";
 import "./Partners.css";
+import { embedStatus } from "./embed-policy.mjs";
 
 const groups=[["name","symbol","token","website","email","entity"],["control","treasury","liquidity","audit","permissions","plan"]];
 const names=["Project","Disclosures","Review & sign"];
@@ -98,7 +99,9 @@ function useRegister(token){
       try{
         const result=await directory(token);
         const route=result&&token?await readRoute(token).catch(()=>null):null;
-        if(alive && serial===k)set({result,route,token,at:Date.now()});
+        const available=route&&canIssue(result)&&route.enabled&&!route.paused&&
+          (await embedStatus({type:"protection",token:result.token},async()=>result)).dex;
+        if(alive && serial===k)set({result,route,available,token,at:Date.now()});
       }catch{if(alive && serial===k)set({error:true,token});}
     }
     set({});load();
@@ -109,7 +112,7 @@ function useRegister(token){
   return {...(model.token===token?model:{}),refresh:()=>change(x=>x+1)};
 }
 export function PartnerDirectory({token,overview=false}){
-  const {error,result,route,refresh,at}=useRegister(token);
+  const {error,result,route,available,refresh,at}=useRegister(token);
   const [query,setQuery]=useState(""),[copied,setCopied]=useState(false);
   const q=query.trim().toLowerCase();
   const rows=Array.isArray(result)?result.filter(r=>[r.name,r.token,r.symbol].some(v=>v.toLowerCase().includes(q))):[];
@@ -129,7 +132,7 @@ export function PartnerDirectory({token,overview=false}){
         <div><dt>Contract on BSC Testnet</dt><dd><a href={scan+result.token} target="_blank" rel="noreferrer">{result.token} ↗</a></dd></div>
         <div><dt>Website</dt><dd>{result.website}</dd></div>
         <div><dt>Integration route</dt><dd><a href={scan+pilot.protectedPurchaseRouter} target="_blank" rel="noreferrer">Protected purchase router ↗</a> · {!route?"Status unavailable":!route.configured?"Not configured":!route.enabled?"Disabled":route.paused?"Paused":"Enabled at block "+route.block}</dd></div>
-        <div><dt>New testnet purchases</dt><dd>{!canIssue(result)?"Blocked on SafeFi":!route?"Unverified":!route.enabled||route.paused?"Unavailable":same(token,pilot.partnerToken)?"Pilot route enabled":"No public checkout for this token"}</dd></div>
+        <div><dt>New testnet purchases</dt><dd>{!canIssue(result)?"Blocked on SafeFi":!route?"Unverified":!route.enabled||route.paused?"Unavailable":available?<a href={"#buy/"+result.token+"/10"}>Buy with SafeFi Protection →</a>:"Checkout not ready"}</dd></div>
       </dl>
       <p>Only a successful routed test purchase can produce a receipt. Ordinary transfers and trades are outside this pilot. Earlier receipts remain reviewable. No safety, insurance or payout guarantee.</p>
       <small>Register checked {when(at)}</small>

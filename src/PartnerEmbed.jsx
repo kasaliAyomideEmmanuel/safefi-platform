@@ -4,7 +4,7 @@ import { contracts } from "./safefi-pilot.mjs";
 import { embedCode,embeds,embedStatus,frameConfig,purchaseLink,receiptMatches,site,tokenAddress } from "./embed-policy.mjs";
 import "./PartnerEmbed.css";
 
-const amount=n=>formatUnits(n,6).replace(/\.0$/,"");
+const amount=(n,d=6)=>formatUnits(n,d).replace(/\.0$/,"");
 const short=token=>token.slice(0,8)+"…"+token.slice(-6);
 const resultNames={open:"Window open",pending:"Awaiting approval",expired:"Window closed",paid:"Paid in TestUSDT"};
 const external={target:"_blank",rel:"noopener noreferrer"};
@@ -64,7 +64,7 @@ function Purchase({token,state}){
     </label>
     {error?<p role="alert">{error}</p>:quote&&<div className="se-details" aria-live="polite">
       <div className="se-line"><span>Premium · 0.10%</span><strong>{amount(quote.premium)} TestUSDC</strong></div>
-      <div className="se-line"><span>Est. mock tokens</span><strong>{amount(quote.expected)}</strong></div>
+      <div className="se-line"><span>Est. {state.symbol||"mock tokens"}</span><strong>{amount(quote.expected,state.decimals)}</strong></div>
     </div>}
     {url?<a className="se-go" {...external} href={url}>Buy with SafeFi Protection ↗</a>:<button className="se-go" disabled>Review amount</button>}
   </div>;
@@ -124,6 +124,7 @@ export function EmbedBuilder({initial,Code}){
   return <>
     <header className="dc-heading"><h2>Badges &amp; protection widget</h2>
       <p>Display a live SafeFi review or let visitors preview a test purchase and check a receipt on your website.</p></header>
+    <p>Approved project? <a href="#partner/dashboard">Set up your token</a> or <a href="#developers/testnet">read the activation guide</a>.</p>
     <section className="se-builder">
       <div className="dc-row"><label htmlFor="se-address">BSC Testnet token contract</label><button className="dc-copy" onClick={()=>change(contracts.partner)}>Use mock token</button></div>
       <input id="se-address" value={address} spellCheck={false} placeholder="0x…" onChange={e=>change(e.target.value)} autoComplete="off"/>
@@ -136,15 +137,15 @@ export function EmbedBuilder({initial,Code}){
       {code?<><div className="se-preview" data-theme={theme}>
         <iframe key={code.path} title={code.title} src={code.path} sandbox={code.sandbox} width={code.width} height={code.height} referrerPolicy="no-referrer"/>
       </div>
-      <small>{token===contracts.partner?"SafeFi mock pilot · Only this test token has a checkout.":"Live public record · Unlisted tokens cannot display a verified badge."} <a href={"#verify/"+token}>Check this address ↗</a></small></>:
+      <small>{token===contracts.partner?"SafeFi mock pilot · Replace this address with your approved testnet token.":"Live public record · Unlisted tokens cannot display a verified badge."} <a href={"#verify/"+token}>Check this address ↗</a></small></>:
       <p className="dc-note" role="alert">Enter a valid, nonzero BSC Testnet token address to generate the code.</p>}
     </section>
     {code&&<Code title="Copy into your website’s HTML">{code.html}</Code>}
     <details><summary>Installation and badge meanings</summary>
       <p>Paste the snippet in an HTML block. Allow frames from https://safefi.net and give it at least 280 px of space. No API key or wallet script is required. Click the badge to compare the full contract and official website on SafeFi.</p>
       <p>Green means verified. Blue means enhanced monitoring. Yellow means restricted. Red means suspended. Labels come from SafeFi’s public register and refresh every 30 seconds while visible. A badge is a review of a token, never a promise of protection.</p>
-      <p>Only the mock pilot offers a purchase estimate. SafeFi checks the route again before approval or purchase. Other tokens show availability and allow receipt checks. A new listing needs separate technical onboarding.</p>
-      <a href="#partner">Apply for a review →</a>
+      <p>Approved projects can use their own testnet tokens after setup. SafeFi checks the route again before approval or purchase. Restricted projects can still check previous receipts.</p>
+      <a href="#partner">Apply for a review →</a> or <a href="#partner/dashboard">set up your approved token →</a>
     </details>
   </>;
 }

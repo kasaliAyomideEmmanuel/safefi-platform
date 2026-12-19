@@ -7,7 +7,8 @@ import AdminDashboard from "./AdminDashboard.jsx";
 import { pilot } from "./claim-index.mjs";
 import { PartnerDirectory, PartnerForm, usePartnerGate } from "./PartnerPublic.jsx";
 import { checkPilot } from "./partner-route.mjs";
-import { checkoutAmount } from "./embed-policy.mjs";
+import { checkoutRoute } from "./embed-policy.mjs";
+import PartnerCheckout from "./PartnerCheckout.jsx";
 
 const BSC_TESTNET = {
   chainId: "0x61",
@@ -336,8 +337,9 @@ export default function SafeFiApp() {
     if (["#admin","#admin/partners"].includes(window.location.hash)) return {tab:"admin"};
     if(window.location.hash==="#partner")return {tab:"partner"};
     if(window.location.hash==="#buy")return {tab:"buy"};
-    const amount=checkoutAmount(window.location.hash);
-    if(amount)return {tab:"buy",purchase:amount};
+    const checkout=checkoutRoute(window.location.hash);
+    if(checkout)return {tab:"buy",purchase:checkout.amount,asset:checkout.token};
+    if(window.location.hash.startsWith("#buy/"))return {tab:"buy",asset:"invalid"};
     const embeds=/^#developers\/embeds(?:\/(0x[a-fA-F0-9]{40}))?$/.exec(window.location.hash);
     if(embeds)return {tab:"developers",section:"embeds",purchase:embeds[1]};
     const docs=/^#developers(?:\/(start|testnet|api|examples|contracts|verify))?(?:\/(0x[0-9a-fA-F]{64}))?$/.exec(window.location.hash);
@@ -350,7 +352,7 @@ export default function SafeFiApp() {
     return match ? {tab:match[1].toLowerCase(), purchase:match[2]?.toLowerCase()} :
       {tab:window.location.hash === "#protection" ? "protect" : "overview"};
   };
-  const [{tab, purchase,section}, setPage] = useState(readPage);
+  const [{tab, purchase,section,asset}, setPage] = useState(readPage);
   const goTo = (next, hash) => {
     const path = ["claims","submit-claim","admin","partner","verify","developers","buy"].includes(next) ? "#"+next+(hash ? "/"+hash : "") : next === "protect" ? "#protection" : "";
     if (window.location.hash !== path) {
@@ -542,7 +544,9 @@ export default function SafeFiApp() {
           getProvider={getInjectedProvider} ensureNetwork={ensureBscTestnet} purchaseHash={purchase}
           onTrack={hash=>goTo("claims",hash)} onBuy={()=>goTo("buy")} />}
         {tab==="claims" && <details className="ct-evidence"><summary>Testnet evidence and earlier validation results</summary><ClaimsTab onTrack={()=>goTo("protect")} /></details>}
-        {tab==="buy"       && <BuyProtectedTab key={(wallet||"public")+":"+(purchase||"")} initialAmount={purchase} wallet={wallet} connectWallet={connectWallet} notify={notify} onTrack={hash=>goTo("claims",hash)} />}
+        {tab==="buy"&&asset==="invalid"&&<p role="alert" style={{color:"#ffd984"}}>Invalid testnet checkout link. Check the token address and amount with the partner.</p>}
+        {tab==="buy"&&asset&&asset!=="invalid"&&asset!==pilot.partnerToken&&<PartnerCheckout key={asset+":"+purchase+":"+wallet} token={asset} initialAmount={purchase} wallet={wallet} connect={connectWallet} getProvider={getInjectedProvider} notify={notify}/>}
+        {tab==="buy"&&(!asset||asset===pilot.partnerToken)&& <BuyProtectedTab key={(wallet||"public")+":"+(purchase||"")} initialAmount={purchase} wallet={wallet} connectWallet={connectWallet} notify={notify} onTrack={hash=>goTo("claims",hash)} />}
         {tab==="verify"    && <VerificationCentre wallet={wallet} token={purchase} />}
         {tab==="recovery"  && <RecoveryCentre onTrack={()=>goTo("claims")} onReport={()=>goTo("submit-claim")} />}
         {tab==="notices"   && <NotificationsCentre items={noticeLog} />}
@@ -903,7 +907,7 @@ function BuyProtectedTab({ wallet, connectWallet, notify, onTrack, initialAmount
     <div style={{ animation:"fadeUp 0.4s ease" }}>
       <div style={{ marginBottom:28 }}>
         <h1 style={{ fontSize:30, fontWeight:700, color:"#f1f5f9", letterSpacing:"-0.02em", marginBottom:6 }}>Buy with <span style={{ background:"linear-gradient(90deg,#00d4ff,#00ff88)", WebkitBackgroundClip:"text", WebkitTextFillColor:"transparent" }}>SafeFi Protection</span></h1>
-        <p style={{ color:"#64748b", fontSize:14 }}>A verified protected-purchase route on BNB Chain Testnet.</p>
+        <p style={{ color:"#64748b", fontSize:14 }}>SafeFi demo route on BNB Chain Testnet. <a href="#verify" style={{color:"#65e8d0"}}>Find partner checkouts →</a></p>
         {initialAmount&&<p style={{marginTop:12,color:"#9feddc",overflowWrap:"anywhere"}}>Widget estimate for {initialAmount} TestUSDC · Mock token {pilot.partnerToken}. Review the current quote below before approving.</p>}
       </div>
 

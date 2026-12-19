@@ -45,6 +45,13 @@ export async function handleCoverage(request,{load,rpc,now=Math.floor(Date.now()
     if(matches.length!==1)return fail(409,"ambiguous","More than one receipt matched. Use a specific coverage ID.");
     const row=matches[0];
     const [paused]=await Promise.all([verifyRows([row],next.block,rpc),verifyPurchase(row,next.block,rpc)]);
+    let outputDecimals=row.partner===pilot.partnerToken?6:null;
+    if(outputDecimals===null){
+      try{
+        const n=BigInt(await rpc("eth_call",[{to:row.partner,data:"0x313ce567",gas:"0x186a0"},"0x"+next.block.toString(16)]));
+        if(n>=0n&&n<=18n)outputDecimals=Number(n);
+      }catch{ /* Base units remain available when token metadata cannot be read. */ }
+    }
     const expiresAt=row.purchase.time+windowSeconds;
     const approvals=Math.max(0,...row.claims.map(c=>c.approvals.length));
     const status=row.payout?"paid":next.time>expiresAt?"expired":approvals?"pending":"open";
@@ -54,7 +61,7 @@ export async function handleCoverage(request,{load,rpc,now=Math.floor(Date.now()
       purchaseBlock:row.purchase.block,purchasedAt:row.purchase.time,expiresAt,
       purchaser:row.buyer,recipient:row.recipient,partnerToken:row.partner,paymentToken:pilot.testUSDC,
       gross:row.gross.toString(),premium:row.premium.toString(),net:(row.gross-row.premium).toString(),
-      tokensReceived:row.output.toString(),decimals:6,status,settlementPaused:paused,approvals,
+      tokensReceived:row.output.toString(),decimals:6,outputDecimals,status,settlementPaused:paused,approvals,
       payout:row.payout?{token:pilot.testUsdt,amount:row.payout.amount.toString(),transactionHash:row.payout.hash}:null
     });
   }catch{
