@@ -527,7 +527,8 @@ test("activity isolates the pilot, nets premiums, excludes paid and expired rece
   assert.equal(result.purchases,4);assert.equal(result.open,2);assert.equal(result.pending,1);
   assert.equal(result.exposure,100000000n+openRow.gross-openRow.premium);
   assert.equal(result.paid,latest.payout.amount);assert.equal(result.premiums,latest.premium+openRow.premium*2n+pending.premium);
-  assert.equal(projectActivity(rows,other,at),null);
+  assert.equal(projectActivity(rows,other,at).purchases,0);
+  assert.equal(projectActivity([latest,unrelated],other,at).purchases,1);
   assert.equal(projectActivity(rows,pilot.partnerToken,at+windowSeconds+1).exposure,0n);
   assert.throws(()=>projectActivity(rows,pilot.partnerToken,NaN));
 });
@@ -715,4 +716,57 @@ test("widget receipt checks are scoped to the exact token, registry, chain and l
   for(const change of [{registry:other},{chainId:56},{settlement:other},{coverageId:"0x12"},{status:"approved"}]){
     assert.equal(receiptMatches({...r,...change},contracts.partner,r.coverageId),false);
   }
+});
+
+import { checkoutRoute } from "./embed-policy.mjs";
+import { requireListing, partnerAddress, partnerOffer, checkExchange } from "./safefi-pilot.mjs";
+import { assertAccount } from "./integration.mjs";
+const exampleAddress="0x1111111111111111111111111111111111111111";
+test("partner checkout quotes preserve six payment decimals and independent output decimals",()=>{
+  for(const decimals of [0,2,6,8,18]){
+    const q=calculateQuote("10",10000n,decimals);
+    assert.equal(q.premium,10000n);
+    assert.equal(q.expected,9990000n*10n**BigInt(decimals)/1000000n);
+    assert(q.minimum>0n&&q.minimum<=q.expected);
+  }
+  assert.throws(()=>calculateQuote("10",10000n,19));
+  assert.throws(()=>calculateQuote("0.0009",10000n,18));
+});
+test("approved partner links carry their own token with no fallback to demo",()=>{
+  const active={...listing(other,reviewed),token:other,dex:exampleAddress,decimals:18,bps:10000n,liquidity:100n*10n**18n};
+  const link=purchaseLink(other,"10",active);
+  assert.equal(link.quote.expected,9990000000000000000n);
+  assert.deepEqual(checkoutRoute(new URL(link.url).hash),{token:other,amount:"10"});
+  assert.equal(purchaseLink(exampleAddress,"10",active).url,undefined);
+  assert.equal(purchaseLink(other,"110",active).url,undefined);
+  assert.equal(purchaseLink(other,"10",{...active,reason:"Disabled"}).url,undefined);
+  assert.equal(checkoutRoute("#buy/"+other+"/10?recipient="+wallet),null);
+  assert.equal(checkoutRoute("#buy/0x1234/10"),null);
+});
+test("partner listing, route, exchange code, network and signer must all match",async()=>{
+  for(const token of Object.values(contracts))assert.throws(()=>partnerAddress(token));
+  for(const patch of [{token:wallet},{chain:56},{status:"suspended"},{rating:"yellow"},{rating:"red"}])
+    assert.throws(()=>requireListing({...reviewed,...patch},other));
+  for(const rating of ["blue","green"])requireListing({...reviewed,rating},other);
+  for(const patch of [{enabled:false},{paused:true},{payment:other},{rate:2000n},{path:[contracts.payment,wallet]}]){
+    await assert.rejects(partnerOffer(reviewed,{enabled:true,token:other,rate:1000n,payment:contracts.payment,
+      path:[contracts.payment,other],...patch},()=>assert.fail("No call expected")),/activate/);
+  }
+  await assert.rejects(checkExchange(other,exampleAddress,async()=>"0x1234","latest"),/exchange/);
+  await assert.rejects(assertAccount(async()=>56,guardian),/Testnet/);
+  await assert.rejects(assertAccount(async method=>method==="eth_chainId"?97:[other],guardian),/wallet/);
+});
+test("the authorized registry indexes multiple tokens and validates the selected output asset",()=>{
+  const log=checkpoint.logs.find(x=>x.transactionHash===latest.purchase.hash&&x.address.toLowerCase()===contracts.registry.toLowerCase());
+  const second={...log,transactionHash:"0x"+"7".repeat(64),topics:[...log.topics]};
+  second.topics[1]="0x"+"9".repeat(64);
+  second.topics[2]="0x"+exampleAddress.slice(2).padStart(64,"0");
+  const all=groupReceipts([...checkpoint.logs,second]);
+  const external=projectActivity(all,exampleAddress,at);
+  assert.equal(external.purchases,1);assert.equal(external.payouts,0);
+  assert.equal(projectActivity(all,contracts.partner,at).purchases,rows.length);
+  const q={...calculateQuote("10",9900n),owner:latest.buyer,partner:exampleAddress};
+  const receipt={status:1,to:contracts.router,logs:[second],hash:second.transactionHash};
+  assert.equal(recordedPurchase(receipt,q).coverageId,second.topics[1]);
+  assert.throws(()=>recordedPurchase(receipt,{...q,partner:contracts.partner}));
 });

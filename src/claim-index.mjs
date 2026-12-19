@@ -1,4 +1,4 @@
-import { Interface, getAddress, isHexString } from "ethers";
+import { Interface, getAddress, isHexString, ZeroAddress } from "ethers";
 import initial from "./claim-checkpoint.json" with { type: "json" };
 
 // Fixed BSC Testnet pilot. The legacy SFI claim engine and transfer registry use
@@ -42,7 +42,9 @@ export function groupReceipts(logs) {
     const proof = {hash:log.transactionHash, time:log.time, block:Number(log.blockNumber)};
     if (index === 0) {
       valid(!receipts.has(e.coverageId), "Conflicting receipts");
-      valid(e.paymentToken === pilot.testUSDC && e.partnerToken === pilot.partnerToken, "Unknown pilot asset");
+      // The fixed registry authorizes recorders. Keep historical receipts even after suspension.
+      valid(e.paymentToken===pilot.testUSDC && e.partnerToken!==ZeroAddress && e.partnerToken!==pilot.testUSDC &&
+        e.tokensReceived>0n && e.grossPayment>e.premiumPayment && e.premiumPayment>0n,"Invalid purchase assets");
       receipts.set(e.coverageId, {
         id:e.coverageId, buyer:e.purchaser, recipient:e.recipient, partner:e.partnerToken,
         gross:e.grossPayment, premium:e.premiumPayment, output:e.tokensReceived,

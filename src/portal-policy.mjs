@@ -1,6 +1,6 @@
 import { getAddress, isAddress, ZeroAddress } from "ethers";
 import { challengeTTL, sessionTTL } from "./admin-policy.mjs";
-import { pilot, walletView } from "./claim-index.mjs";
+import { walletView } from "./claim-index.mjs";
 import { same } from "./claim-request.mjs";
 
 export function portalIdentity(wallet,token) {
@@ -22,7 +22,7 @@ export function portalMessage(origin,project,nonce,issued) {
 // BSC Testnet settlement uses six decimals on both mock tokens. A receipt
 // can be settled once, even if multiple claim IDs have been attested.
 export function projectActivity(rows,token,time) {
-  if(!same(token,pilot.partnerToken)) return null;
+  if(!isAddress(token)||getAddress(token)===ZeroAddress) return null;
   if(!Number.isSafeInteger(time)||time<=0) throw Error("Missing block time");
   const view=walletView(rows.filter(row=>same(row.partner,token)),null,time);
   const cap=100_000_000n; // Deployed pilot maxPayoutPerClaim

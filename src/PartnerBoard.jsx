@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import TokenSetup from "./TokenSetup.jsx";
 import { guardian } from "./admin-policy.mjs";
 import { partnerFields, factors, findings, riskOf, partnerStages, badgePath, ratings } from "./partner-policy.mjs";
 import { disableIntegration, readRoute } from "./partner-route.mjs";
@@ -120,7 +121,9 @@ function PartnerCase({item,update,api,getProvider}){
         <div><dt>Applicant accepted</dt><dd>{data.policy} · {when(data.issued*1000)}</dd></div></dl>
     </details>
     {notice && <p role="status" className="ad-green pm-notice">{notice}</p>}
-    {official && <RouteControl key={r.revision} token={data.token} suspended={r.status==="suspended"} getProvider={getProvider}/>}
+    {official && <RouteControl key={r.revision} token={data.token} suspended={r.status==="suspended"||r.rating==="yellow"} getProvider={getProvider}/>}
+    {r.status==="approved"&&["green","blue"].includes(r.rating)&&data.token!==pilot.partnerToken&&<TokenSetup key={r.revision+"-setup"} data={data} admin getProvider={getProvider}/>}
+
     <form onSubmit={save}>
       <h3>{r.status==="submitted"?"Review application":"Partner decision"}</h3>
       <label>Action<select value={decision} disabled={busy} onChange={e=>{choose(e.target.value);reset();setIdentity(false);setReason("");if(e.target.value==="suspend")setEvidence("");}}>

@@ -1,3 +1,14 @@
+.sf-setup,.tk-checkout .pd-route{display:grid;gap:15px;min-width:0}
+.tk-checkout{max-width:730px}
+.sf-setup fieldset{min-width:0;display:grid;gap:12px;border:0}
+.sf-setup label:not(.pm-check),.tk-checkout label{display:grid;gap:7px;min-width:0}
+.sf-setup input:not([type=checkbox]),.tk-checkout input{width:100%;box-sizing:border-box}
+.sf-setup pre{max-height:240px;overflow:auto;margin-top:10px}
+.sf-setup summary{cursor:pointer;color:#63e6d4}
+.tk-steps{display:flex;gap:6px;flex-wrap:wrap}
+.tk-steps span{padding:5px 8px;border:1px solid #334864;border-radius:6px;color:#9fb2ca;font-size:12px}
+.tk-steps [data-done=true]{color:#82f1c3;background:#0b3434}
+.tk-steps [aria-current=step]{background:#193b55;border-color:#42b6dd;color:#c8fbff}
 .pd-nav{margin:0 auto 25px}
 .pd{display:grid;gap:18px;max-width:1080px;margin:0 auto;min-width:0}
 .pd-landing{max-width:940px}

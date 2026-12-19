@@ -134,7 +134,8 @@ function Receipt({row,expanded,toggle,onReport}) {
             <div><dt>Purchased by</dt><dd><ScanLink address={row.buyer}>{short(row.buyer)}</ScanLink></dd></div>
             <div><dt>Recipient</dt><dd><ScanLink address={row.recipient}>{short(row.recipient)}</ScanLink></dd></div>
             <div><dt>After premium</dt><dd>{format(row.gross-row.premium)} TestUSDC</dd></div>
-            <div><dt>Mock partner tokens</dt><dd><ScanLink address={row.partner}>{format(row.output)}</ScanLink></dd></div>
+            <div><dt>Partner contract</dt><dd><ScanLink address={row.partner}>{short(row.partner)}</ScanLink></dd></div>
+            <div><dt>Tokens received</dt><dd>{row.partner===pilot.partnerToken?format(row.output):row.output.toString()+" base units"}</dd></div>
             <div><dt>30-day window {status==="expired"?"ended":"ends"}</dt><dd>{date(purchase.time+30*86400)}</dd></div>
           </dl>
           <ScanLink hash={purchase.hash}>View purchase</ScanLink>

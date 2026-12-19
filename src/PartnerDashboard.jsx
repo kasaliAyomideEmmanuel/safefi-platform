@@ -1,3 +1,4 @@
+import TokenSetup from "./TokenSetup.jsx";
 import { useEffect, useState } from "react";
 import { formatUnits } from "ethers";
 import { useTracker } from "./ClaimTracker.jsx";
@@ -28,7 +29,7 @@ export default function PartnerDashboard(props) {
   const [contract,setContract]=useState(initialToken);
   const [demo,setDemo]=useState(false);
   const {session,api,signIn,busy,problem,lock}=useDashboardSession({...props,partner:true,contract});
-  if(session && same(session.project.wallet,wallet)) return <Project session={session} api={api} exit={()=>lock()}/>;
+  if(session && same(session.project.wallet,wallet)) return <Project getProvider={props.getProvider} session={session} api={api} exit={()=>lock()}/>;
   if(demo)return <section className="sf-review pm pd">
     <div className="ad-row"><div><div className="ad-kicker">BSC Testnet · Public pilot</div>
       <h1>Testnet activity</h1></div><button onClick={()=>setDemo(false)}>Back to sign in</button></div>
@@ -38,7 +39,7 @@ export default function PartnerDashboard(props) {
   return <section className="sf-review pm pd pd-landing">
     <header><div className="ad-kicker">SafeFi · BSC Testnet</div>
       <h1>Partner dashboard</h1>
-      <p>Track your application, review requests and protected purchases.</p>
+      <p>Track your application, set up your token and view protected purchases.</p>
       <a href="#developers/embeds">Preview website badges and the protection widget →</a>
     </header>
     <div className="pd-columns">
@@ -74,7 +75,7 @@ export default function PartnerDashboard(props) {
   </section>;
 }
 
-function Project({session,api,exit}) {
+function Project({session,api,exit,getProvider}) {
   const [model,setModel]=useState(null),[error,setError]=useState(""),[revision,refresh]=useState(0),[busy,setBusy]=useState(false);
   const {token,wallet}=session.project;
   useEffect(()=>{
@@ -105,11 +106,11 @@ function Project({session,api,exit}) {
     </header>
     {error&&<div className="ad-error" role="alert">{error} <button onClick={exit}>Change project</button></div>}
     {!model&&!error&&<p role="status">Looking up your signed application…</p>}
-    {model&&<Profile model={model} revision={revision}/>}
+    {model&&<Profile getProvider={getProvider} model={model} revision={revision}/>}
   </section>;
 }
 
-function Profile({model,revision}){
+function Profile({model,revision,getProvider}){
   const {data,status,reference,received,listed,timeline,incidents,asOf}=model;
   const badge=!listed?"Unpublished":canIssue(listed)?"Verified":listed.rating==="red"?"Suspended":"Restricted";
   const pilotToken=same(data.token,pilot.partnerToken);
@@ -136,7 +137,7 @@ function Profile({model,revision}){
         <a href={"#developers/embeds/"+data.token}>Get website badge &amp; widget code →</a>
       </article>
     </div>
-    <Route token={data.token} record={listed} key={revision}/>
+    {listed&&canIssue(listed)&&!pilotToken?<TokenSetup key={revision} data={data} getProvider={getProvider}/>:<Route token={data.token} record={listed} key={revision}/>}
     <details open className="ad-panel pd-history"><summary>Review history &amp; next steps</summary>
       <ol className="ad-history">
         {[...timeline].reverse().map((event,i)=><li key={i}>
@@ -147,7 +148,7 @@ function Profile({model,revision}){
         <li><b>Application received</b><small>{when(received)}</small></li>
       </ol>
     </details>
-    {listed&&pilotToken&&<Activity embedded/>}
+    {listed&&<Activity embedded token={data.token}/>}
   </>;
 }
 
@@ -173,7 +174,7 @@ function Route({token,record,publicPilot=false}){
   const {route,entry,error}=current;
   const status=!route?error?"Unavailable":"Checking…":!route.configured?"Not configured":!route.enabled?"Disabled":route.paused?"Paused":"Enabled";
   const block=!publicPilot&&!record?"This application has no published integration.":
-    !supported?"SafeFi has no public checkout or receipt index for this token yet.":
+    !supported?"Purchases require an approved green or blue listing and an active route.":
     !route?"Cannot confirm the purchase route yet.":pilotRestriction(entry,route);
   return <article className="ad-panel pd-route">
     <div className="ad-row">
@@ -188,12 +189,12 @@ function Route({token,record,publicPilot=false}){
   </article>;
 }
 
-function Activity({embedded=false}){
+function Activity({embedded=false,token=pilot.partnerToken}){
   const {data,busy,error,refresh}=useTracker();
   const [limit,show]=useState(6),[filter,setFilter]=useState("all");
   const [now,tick]=useState(()=>Date.now()/1000);
   useEffect(()=>{const t=setInterval(()=>tick(Date.now()/1000),30000);return ()=>clearInterval(t);},[]);
-  const v=data&&projectActivity(data.rows,pilot.partnerToken,data.time);
+  const v=data&&projectActivity(data.rows,token,data.time);
   const stale=error||data?.behind>0||!data?.time||Math.abs(now-data.time)>180;
   const filtered=v?.entries.filter(r=>filter==="all"||r.status===filter);
   return <>
