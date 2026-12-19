@@ -5,6 +5,7 @@ import adapter from "./safefi-pilot.mjs?raw";
 import { pilot, rpcClient, logEndpoint } from "./claim-index.mjs";
 import { directory, readRoute, pilotRestriction } from "./partner-route.mjs";
 import "./DeveloperCentre.css";
+import { EmbedBuilder } from "./PartnerEmbed.jsx";
 
 const base="https://safefi.net/.netlify/functions/";
 const explorer="https://testnet.bscscan.com/";
@@ -12,7 +13,7 @@ const samples=[
   ["Paid receipt","0x3aef729f0a32e9e04dbbdb5fabeae6337926e7c0bd0ef380a204984d76e06a88"],
   ["Purchase hash","0x0225531febc89f2fc80b0e0210fb153de0fa8daf641621a585ebd26b9e21707f"]
 ];
-const sections={start:"Quickstart",testnet:"Testnet guide",api:"API reference",examples:"Code examples",contracts:"Contracts & events",verify:"Verify coverage"};
+const sections={start:"Quickstart",testnet:"Testnet guide",api:"API reference",examples:"Code examples",contracts:"Contracts & events",verify:"Verify coverage",embeds:"Badges & widget"};
 const states={open:"Open window",pending:"Awaiting approval",expired:"Window closed",paid:"Paid"};
 const fmt=n=>formatUnits(n,6).replace(/\.0$/,"");
 const date=t=>new Date(t*1000).toUTCString();
@@ -150,6 +151,7 @@ function Start(){
       <div className="dc-actions"><a className="dc-primary" href={href("testnet")}>Start on testnet →</a><a className="dc-plain" href={href("verify")}>Check a receipt</a></div>
     </section>
     <div className="dc-flow">{[["01","Approve","Allow the exact TestUSDC amount.","examples"],["02","Purchase","Send the net amount through the mock DEX.","contracts"],["03","Verify","Match the registry event and settlement.","verify"]].map(([n,label,detail,page])=><a key={n} href={href(page)}><small>{n} / 03</small><h3>{label} ↗</h3><p>{detail}</p></a>)}</div>
+    <a className="dc-plain" href="#developers/embeds">Add a badge or protection widget to your website →</a>
     <Quote/>
     <Heading title="Partner starter kit">Download the browser adapter and contract interfaces for chain 97. <a href="#developers/examples">See the integration example →</a></Heading>
     <Kit/>
@@ -309,6 +311,7 @@ export default function DeveloperCentre({section="start",lookup}){
         {section==="api"&&<Api/>}
         {section==="examples"&&<Examples/>}
         {section==="contracts"&&<Contracts/>}
+        {section==="embeds"&&<EmbedBuilder key={lookup} initial={lookup} Code={Code}/>}
         {section==="verify"&&<><CoverageLookup initial={lookup}/><p>Integrating this check? <a href="#developers/api">Read the API reference →</a></p></>}
       </div>
     </div>

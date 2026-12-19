@@ -39,6 +39,7 @@ export default function PartnerDashboard(props) {
     <header><div className="ad-kicker">SafeFi · BSC Testnet</div>
       <h1>Partner dashboard</h1>
       <p>Track your application, review requests and protected purchases.</p>
+      <a href="#developers/embeds">Preview website badges and the protection widget →</a>
     </header>
     <div className="pd-columns">
       <form className="ad-panel pd-login" onSubmit={e=>{e.preventDefault();if(wallet)signIn();else connect();}}>
@@ -132,6 +133,7 @@ function Profile({model,revision}){
         </dl>
         <p>{!listed?"Only SafeFi can publish a rating.":({blue:"Enhanced monitoring is active. Check review updates for requested evidence.",yellow:"New purchases are restricted on SafeFi. Review the remediation requests below.",red:"Verification is suspended. Only SafeFi can reinstate the project.",green:"The published rating is normal. This does not guarantee safety or a payout."})[listed.rating]}</p>
         {listed&&<small>Reports are counted by token. Receiving a report does not confirm a loss.</small>}
+        <a href={"#developers/embeds/"+data.token}>Get website badge &amp; widget code →</a>
       </article>
     </div>
     <Route token={data.token} record={listed} key={revision}/>

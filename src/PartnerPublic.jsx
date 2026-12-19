@@ -134,7 +134,8 @@ export function PartnerDirectory({token,overview=false}){
       <p>Only a successful routed test purchase can produce a receipt. Ordinary transfers and trades are outside this pilot. Earlier receipts remain reviewable. No safety, insurance or payout guarantee.</p>
       <small>Register checked {when(at)}</small>
       <button onClick={async()=>{try{await navigator.clipboard.writeText(link);setCopied(true);}catch{setCopied(false);}}}>{copied?"Link copied":"Copy verification link"}</button>
-      {canIssue(result)&&<details><summary>Embed the live badge</summary>
+      <a href={"#developers/embeds/"+result.token}>Get live badge &amp; widget code →</a>
+      {canIssue(result)&&<details><summary>Use an image-only badge</summary>
         <p>Use this link and image together. Visitors can check the current status on SafeFi.</p>
         <img width="262" height="64" alt="SafeFi testnet partner status" src={partnerService+"?format=badge&token="+result.token}/>
         <code>{'<a href="'+link+'"><img alt="Check SafeFi testnet partner status" src="'+location.origin+partnerService+'?format=badge&amp;token='+result.token+'"></a>'}</code>
@@ -145,6 +146,7 @@ export function PartnerDirectory({token,overview=false}){
       {!rows.length && <p>{result.length?"No matching public partner record.":"No public listings yet. Approval requires a separate project review."}</p>}
       <div className="pm-list">{rows.map(p=><a className="pm-public" key={p.token} href={badgePath(p.token)}><b>{p.name} · {p.symbol}</b><Risk value={p.rating}/><code>{short(p.token)}</code><span>Verify status →</span></a>)}</div>
       <small>A partner badge records SafeFi’s review. Check the contract and route before relying on a badge.</small>
+      {!overview&&<a href="#developers/embeds">Embed SafeFi on your site →</a>}
     </>}
     {!token&&<div className="ad-row"><a href="#partner">Apply for partner onboarding →</a><a href="#partner/dashboard">Partner dashboard →</a></div>}
   </section>;
