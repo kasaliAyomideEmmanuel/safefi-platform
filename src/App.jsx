@@ -7,6 +7,7 @@ import AdminDashboard from "./AdminDashboard.jsx";
 import { pilot } from "./claim-index.mjs";
 import { PartnerDirectory, PartnerForm, usePartnerGate } from "./PartnerPublic.jsx";
 import { checkPilot } from "./partner-route.mjs";
+import { checkoutAmount } from "./embed-policy.mjs";
 
 const BSC_TESTNET = {
   chainId: "0x61",
@@ -335,6 +336,10 @@ export default function SafeFiApp() {
     if (["#admin","#admin/partners"].includes(window.location.hash)) return {tab:"admin"};
     if(window.location.hash==="#partner")return {tab:"partner"};
     if(window.location.hash==="#buy")return {tab:"buy"};
+    const amount=checkoutAmount(window.location.hash);
+    if(amount)return {tab:"buy",purchase:amount};
+    const embeds=/^#developers\/embeds(?:\/(0x[a-fA-F0-9]{40}))?$/.exec(window.location.hash);
+    if(embeds)return {tab:"developers",section:"embeds",purchase:embeds[1]};
     const docs=/^#developers(?:\/(start|testnet|api|examples|contracts|verify))?(?:\/(0x[0-9a-fA-F]{64}))?$/.exec(window.location.hash);
     if(docs)return {tab:"developers",section:docs[1]||"start",purchase:docs[2]};
     const dashboard=/^#partner\/dashboard(?:\/(0x[0-9a-f]{40}))?$/i.exec(window.location.hash);
@@ -537,7 +542,7 @@ export default function SafeFiApp() {
           getProvider={getInjectedProvider} ensureNetwork={ensureBscTestnet} purchaseHash={purchase}
           onTrack={hash=>goTo("claims",hash)} onBuy={()=>goTo("buy")} />}
         {tab==="claims" && <details className="ct-evidence"><summary>Testnet evidence and earlier validation results</summary><ClaimsTab onTrack={()=>goTo("protect")} /></details>}
-        {tab==="buy"       && <BuyProtectedTab key={wallet || "public"} wallet={wallet} connectWallet={connectWallet} notify={notify} onTrack={hash=>goTo("claims",hash)} />}
+        {tab==="buy"       && <BuyProtectedTab key={(wallet||"public")+":"+(purchase||"")} initialAmount={purchase} wallet={wallet} connectWallet={connectWallet} notify={notify} onTrack={hash=>goTo("claims",hash)} />}
         {tab==="verify"    && <VerificationCentre wallet={wallet} token={purchase} />}
         {tab==="recovery"  && <RecoveryCentre onTrack={()=>goTo("claims")} onReport={()=>goTo("submit-claim")} />}
         {tab==="notices"   && <NotificationsCentre items={noticeLog} />}
@@ -547,7 +552,7 @@ export default function SafeFiApp() {
             <a href="#partner" aria-current={!purchase?"page":undefined}>Apply to SafeFi</a>
             <a href="#partner/dashboard" aria-current={purchase?"page":undefined}>Partner dashboard</a>
           </nav>
-          <div className="dev-entry"><a href="#developers">Developer Integration Centre →</a></div>
+          <div className="dev-entry"><a href="#developers">Developer Integration Centre →</a> &nbsp; <a href="#developers/embeds">Badges &amp; widget →</a></div>
           {purchase?<PartnerDashboard key={purchase} initialToken={purchase==="dashboard"?"":purchase} wallet={wallet} connect={connectWallet} connecting={connectingWallet} getProvider={getInjectedProvider} ensureNetwork={ensureBscTestnet}/>:
             <PartnerForm wallet={wallet} connect={connectWallet} connecting={connectingWallet} getProvider={getInjectedProvider} ensureNetwork={ensureBscTestnet}/>}
         </>}
@@ -805,10 +810,10 @@ function NotificationsCentre({ items }) {
 
 // TESTNET PURCHASE TAB
 // ═══════════════════════════════════════════════════════════
-function BuyProtectedTab({ wallet, connectWallet, notify, onTrack }) {
+function BuyProtectedTab({ wallet, connectWallet, notify, onTrack, initialAmount }) {
   const explorer = "https://testnet.bscscan.com";
   const short = (address) => `${address.slice(0, 8)}…${address.slice(-6)}`;
-  const [amount, setAmount] = useState("10");
+  const [amount, setAmount] = useState(initialAmount||"10");
   const [balance, setBalance] = useState(null);
   const [allowance, setAllowance] = useState(0n);
   const [executionBps, setExecutionBps] = useState(null);
@@ -899,6 +904,7 @@ function BuyProtectedTab({ wallet, connectWallet, notify, onTrack }) {
       <div style={{ marginBottom:28 }}>
         <h1 style={{ fontSize:30, fontWeight:700, color:"#f1f5f9", letterSpacing:"-0.02em", marginBottom:6 }}>Buy with <span style={{ background:"linear-gradient(90deg,#00d4ff,#00ff88)", WebkitBackgroundClip:"text", WebkitTextFillColor:"transparent" }}>SafeFi Protection</span></h1>
         <p style={{ color:"#64748b", fontSize:14 }}>A verified protected-purchase route on BNB Chain Testnet.</p>
+        {initialAmount&&<p style={{marginTop:12,color:"#9feddc",overflowWrap:"anywhere"}}>Widget estimate for {initialAmount} TestUSDC · Mock token {pilot.partnerToken}. Review the current quote below before approving.</p>}
       </div>
 
       <div style={{ background:"rgba(255,215,0,0.08)", border:"1px solid rgba(255,215,0,0.28)", borderRadius:14, padding:"16px 18px", marginBottom:22, color:"#f8d775", fontSize:13, lineHeight:1.6 }}>

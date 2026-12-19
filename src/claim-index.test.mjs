@@ -648,3 +648,71 @@ test("partner register enables cross-origin GET without opening submission acces
   const res=await sendPublic(body,"","https://partner.example");
   assert.equal(res.status,403);assert.equal(res.headers.has("access-control-allow-origin"),false);
 });
+
+import { listing, embedCode, frameConfig, embedStatus, purchaseLink, checkoutAmount, receiptMatches } from "./embed-policy.mjs";
+const demoConfig={type:"protection",theme:"dark",token:contracts.partner};
+const reviewed={token:other,chain:97,status:"approved",rating:"green",symbol:"TST",website:"https://partner.example/"};
+test("embed installer outputs fixed isolated frames and rejects status overrides",()=>{
+  for(const type of ["protection","badge"])for(const theme of ["dark","light"]){
+    const code=embedCode(type,other,theme);
+    assert.match(code.html,/src="https:\/\/safefi\.net\/embed\/v1\//);
+    assert.match(code.sandbox,/allow-same-origin/);
+    assert.doesNotMatch(code.sandbox,/top-navigation|forms/);
+    const {pathname,search}=new URL(code.path,"https://safefi.net");
+    assert.deepEqual(frameConfig(pathname,search),{type,theme,token:other});
+    for(const extra of ["&rating=green","&chain=56","&token="+other,"&theme=dark","&href=https://example.org"]){
+      assert.equal(frameConfig(pathname,search+extra),null);
+    }
+  }
+  for(const invalid of ["","0x"+"0".repeat(40),other+'" onload="alert(1)',"0x123"]){
+    assert.equal(embedCode("badge",invalid,"light"),null);
+  }
+});
+test("embeds reflect the published rating without granting access for a listing",async()=>{
+  for(const [rating,label] of [["green","Verified"],["blue","Enhanced monitoring"],["yellow","Restricted"],["red","Suspended"]]){
+    const record={...reviewed,rating};
+    const result=await embedStatus({...demoConfig,token:other},async()=>record,()=>assert.fail("No route for a listed external token"));
+    assert.equal(result.label,label);
+    assert.equal(purchaseLink(other,"10",result).url,undefined);
+  }
+  assert.equal(listing(other,null).label,"Unlisted");
+  assert.equal(listing(contracts.partner,null).label,"Mock pilot");
+  assert.equal(listing(other,{...reviewed,status:"suspended"}).label,"Suspended");
+  for(const entry of [{...reviewed,chain:56},{...reviewed,token:contracts.partner},{...reviewed,rating:"unknown"},undefined]){
+    assert.throws(()=>listing(other,entry));
+  }
+});
+test("suspensions, failed lookups and unavailable routers cannot start a widget checkout",async()=>{
+  await assert.rejects(embedStatus(demoConfig,async()=>{throw Error("Unavailable");}));
+  for(const rating of ["red","yellow"]){
+    const entry={...reviewed,token:contracts.partner,rating};
+    const blocked=await embedStatus(demoConfig,async()=>entry,()=>assert.fail());
+    assert.equal(purchaseLink(contracts.partner,"10",blocked).url,undefined);
+  }
+  const unavailable=await embedStatus(demoConfig,async()=>null,async()=>{throw Error();});
+  assert.ok(unavailable.reason);
+  assert.equal(purchaseLink(contracts.partner,"10",unavailable).url,undefined);
+});
+test("widget handoff pins the test token and passes only the validated gross amount",()=>{
+  const offer={pilot:true,bps:9900n,liquidity:50000000n};
+  const {quote,url}=purchaseLink(contracts.partner,"25.5",offer);
+  assert.equal(quote.premium,25500n);
+  assert.equal(checkoutAmount(new URL(url).hash),"25.5");
+  assert.equal(checkoutAmount("#buy/"+other+"/25.5"),null);
+  assert.equal(purchaseLink(other,"25.5",offer).url,undefined);
+  assert.equal(purchaseLink(contracts.partner,"99",offer).url,undefined);
+  for(const text of ["0.00001","0.0000001","1e4","1/other","0","10?address="+other]){
+    assert.equal(checkoutAmount("#buy/"+contracts.partner+"/"+text),null);
+    assert.equal(purchaseLink(contracts.partner,text,offer).url,undefined);
+  }
+});
+test("widget receipt checks are scoped to the exact token, registry, chain and lookup",()=>{
+  const r={version:1,chainId:97,registry:contracts.registry,settlement:contracts.settlement,paymentToken:contracts.payment,
+    partnerToken:contracts.partner,status:"paid",transactionHash:latest.purchase.hash,coverageId:latest.id};
+  assert.ok(receiptMatches(r,contracts.partner,r.coverageId));
+  assert.ok(receiptMatches(r,contracts.partner,r.transactionHash));
+  assert.equal(receiptMatches(r,other,r.coverageId),false);
+  for(const change of [{registry:other},{chainId:56},{settlement:other},{coverageId:"0x12"},{status:"approved"}]){
+    assert.equal(receiptMatches({...r,...change},contracts.partner,r.coverageId),false);
+  }
+});
