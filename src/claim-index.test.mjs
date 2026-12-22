@@ -770,3 +770,90 @@ test("the authorized registry indexes multiple tokens and validates the selected
   assert.equal(recordedPurchase(receipt,q).coverageId,second.topics[1]);
   assert.throws(()=>recordedPurchase(receipt,{...q,partner:contracts.partner}));
 });
+
+import { legacyPool, poolAbi, poolCheckpoint, readPool, splitInflows } from "./pool-accounting.mjs";
+
+test("the six confirmed pool receipts separate three payments from three reserve deposits",()=>{
+  assert.deepEqual(splitInflows(poolCheckpoint),{premiums:1020000n,deposits:2997000n});
+  assert.throws(()=>splitInflows({...poolCheckpoint,logs:[...poolCheckpoint.logs,poolCheckpoint.logs[0]]}));
+  assert.throws(()=>splitInflows({...poolCheckpoint,logs:[{...poolCheckpoint.logs[0],removed:true}]}));
+});
+
+function poolRpc({events=[],counter=4017000n,cash=3018000n,chain=97,hash=poolCheckpoint.hash}={}) {
+  const height="0x"+(poolCheckpoint.block+8).toString(16);
+  return async (method,args)=>{
+    if(method==="eth_chainId")return chain;
+    if(method==="eth_getBlockByNumber")return args[0]==="finalized" ? {number:height,hash:"0x"+"12".repeat(32)} : {hash};
+    if(method==="eth_getLogs"){
+      assert.equal(args[0].address,legacyPool);
+      assert.equal(Number(args[0].fromBlock),poolCheckpoint.block+1);
+      assert.equal(args[0].toBlock,height);
+      return events;
+    }
+    assert.equal(method,"eth_call");
+    assert.equal(args[1],height);
+    const {name,args:input}=poolAbi.parseTransaction(args[0]);
+    if(name==="balanceOf"){
+      assert.equal(args[0].to,pilot.testUSDC);
+      assert.equal(input[0],legacyPool);
+    }
+    return poolAbi.encodeFunctionResult(name,{
+      totalClaimsPaidUSD:[999000n], totalPremiumsReceivedUSD:[counter],
+      balanceOf:[cash],USDC:[pilot.testUSDC],getPoolBalances:[2610000,153000,102000,102000,51000],
+      getPoolAccounting:[1020000,2997000,3018000]
+    }[name]);
+  };
+}
+
+test("one finalized block reconciles gross receipts, claims and actual TestUSDC",async()=>{
+  const {data,snapshot}=await readPool(poolRpc());
+  assert.deepEqual([data.premiums,data.deposits,data.claims,data.balance,data.other],["1.02","2.997","0.999","3.018","0"]);
+  assert.equal(data.ledger,data.balance);
+  assert.equal(snapshot.block,poolCheckpoint.block+8);
+  assert.equal(data.recovery,"0.051");
+  const direct=await readPool(poolRpc({cash:3018001n}));
+  assert.equal(direct.data.other,"0.000001");
+  assert.equal(direct.data.premiums,"1.02");
+  assert.equal(direct.data.balance,"3.018001");
+});
+
+test("new reserve and tiny zero-project premium advance once without changing the seed",async()=>{
+  const event=(index,split)=>({...poolCheckpoint.logs[0],blockNumber:poolCheckpoint.block+1,logIndex:index,
+    transactionHash:"0x"+"ab".repeat(32),data:poolAbi.encodeEventLog("PremiumReceived",[wallet,"0x"+"00".repeat(20),...split]).data});
+  const events=[event(1,[90,90,0,0,0,0]),event(2,[1,0,0,0,0,1])];
+  const {data,snapshot}=await readPool(poolRpc({events,counter:4017091n,cash:3018091n}));
+  assert.equal(data.deposits,"2.99709");
+  assert.equal(data.premiums,"1.020001");
+  assert.equal(data.other,"0");
+  assert.equal(snapshot.logs.length,8);
+  assert.equal(poolCheckpoint.logs.length,6);
+  const invalid=await readPool(poolRpc({events:[event(1,[90,89,1,0,0,0])],counter:4017090n}));
+  assert.ok(invalid.historyError);
+});
+
+test("missing logs or changed checkpoint withhold the split, wrong network rejects all",async()=>{
+  for(const opts of [{counter:4017001n},{counter:4000000n},{hash:"0x"+"77".repeat(32)}]){
+    const {data,historyError,snapshot}=await readPool(poolRpc(opts));
+    assert.ok(historyError);
+    assert.equal(snapshot,undefined);
+    assert.equal(data.balance,"3.018");
+    assert.equal(data.premiums,undefined);
+    assert.equal(data.deposits,undefined);
+  }
+  await assert.rejects(readPool(poolRpc({chain:56})));
+});
+
+test("a new pool uses its own native accounting and checks actual cash",async()=>{
+  const rpc=(cash)=>async(method,args)=>{
+    if(method==="eth_call" && poolAbi.parseTransaction(args[0]).name==="balanceOf")
+      return poolAbi.encodeFunctionResult("balanceOf",[cash]);
+    if(method==="eth_call")assert.notEqual(poolAbi.parseTransaction(args[0]).name,"totalPremiumsReceivedUSD");
+    return poolRpc()(method,args);
+  };
+  const {data,snapshot}=await readPool(rpc(3018000),null,other);
+  assert.equal(snapshot,undefined);
+  assert.equal(data.balance,"3.018");
+  assert.equal(data.premiums,"1.02");
+  assert.equal(data.deposits,"2.997");
+  await assert.rejects(readPool(rpc(3),null,other),/balance mismatch/);
+});
