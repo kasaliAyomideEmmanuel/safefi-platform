@@ -1,4 +1,6 @@
 import { useState, useEffect, useCallback } from "react";
+import { readPublicPoolBalances } from "./pool-accounting.mjs";
+import { premiumPool } from "./safefi-pilot.mjs";
 import ClaimTracker from "./ClaimTracker.jsx";
 import ClaimForm from "./ClaimForm.jsx";
 import PartnerDashboard from "./PartnerDashboard.jsx";
@@ -17,45 +19,6 @@ const BSC_TESTNET = {
   rpcUrls: ["https://data-seed-prebsc-1-s1.binance.org:8545"],
   blockExplorerUrls: ["https://testnet.bscscan.com"],
 };
-
-const PUBLIC_TESTNET_RPCS = [
-  "https://bsc-testnet-dataseed.bnbchain.org",
-  "https://bsc-testnet-rpc.publicnode.com",
-];
-
-async function readPublicPoolBalances() {
-  const decode = (result) => {
-    if (!/^0x[0-9a-fA-F]{320}$/.test(result || "")) throw new Error("Invalid pool response");
-    const units = result.slice(2).match(/.{64}/g).map((word) => BigInt(`0x${word}`));
-    if (units.some((value) => value > BigInt(Number.MAX_SAFE_INTEGER))) throw new Error("Pool value exceeds safe display range");
-    const words = units.map((value) => Number(value) / 1e6);
-    return { protection:words[0], operational:words[1], yield:words[2], ecosystem:words[3], recovery:words[4] };
-  };
-  let lastError;
-  for (const rpc of PUBLIC_TESTNET_RPCS) {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 8000);
-    try {
-      const response = await fetch(rpc, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ jsonrpc:"2.0", id:1, method:"eth_call", params:[{ to:CONTRACTS.premiumPool, data:"0x52375bb1" }, "latest"] }),
-        signal: controller.signal,
-      });
-      if (!response.ok) throw new Error(`RPC returned HTTP ${response.status}`);
-      const payload = await response.json();
-      if (payload.error) throw new Error(payload.error.message || "RPC error");
-      return decode(payload.result);
-    } catch (error) { lastError = error; }
-    finally { clearTimeout(timeout); }
-  }
-  const provider = getInjectedProvider();
-  if (provider && await provider.request({ method:"eth_chainId" }).catch(() => null) === BSC_TESTNET.chainId) {
-    const result = await provider.request({ method:"eth_call", params:[{ to:CONTRACTS.premiumPool, data:"0x52375bb1" }, "latest"] });
-    return decode(result);
-  }
-  throw lastError || new Error("Pool data is unavailable");
-}
 
 function getInjectedProvider() {
   if (typeof window === "undefined" || !window.ethereum) return null;
@@ -112,7 +75,7 @@ const SFI_ABI = [
 const CONTRACTS = {
   ...pilot,
   claimEngine: "0x38d9d2731B3D7856482d79D1095483698974d804",
-  premiumPool: "0x31E78650D330A51f4979a22b6d11d696EAD65A65",
+  premiumPool,
   sfi:         "0xB4c8970A91aF6a8261D27B5f41D71bf67189AfCa",
   claimStore:  "0x69eb8A33D297765075eeD2E5D6De0960f98004f8",
   tad:         "0xE5837834c919507FA551A23Cde590eD6A3738C4A",
@@ -336,6 +299,7 @@ export default function SafeFiApp() {
   const readPage = () => {
     if (["#admin","#admin/partners"].includes(window.location.hash)) return {tab:"admin"};
     if(window.location.hash==="#partner")return {tab:"partner"};
+    if(window.location.hash==="#pools")return {tab:"pools"};
     if(window.location.hash==="#buy")return {tab:"buy"};
     const checkout=checkoutRoute(window.location.hash);
     if(checkout)return {tab:"buy",purchase:checkout.amount,asset:checkout.token};
@@ -354,7 +318,7 @@ export default function SafeFiApp() {
   };
   const [{tab, purchase,section,asset}, setPage] = useState(readPage);
   const goTo = (next, hash) => {
-    const path = ["claims","submit-claim","admin","partner","verify","developers","buy"].includes(next) ? "#"+next+(hash ? "/"+hash : "") : next === "protect" ? "#protection" : "";
+    const path = ["pools","claims","submit-claim","admin","partner","verify","developers","buy"].includes(next) ? "#"+next+(hash ? "/"+hash : "") : next === "protect" ? "#protection" : "";
     if (window.location.hash !== path) {
       window.history.pushState(null, "", window.location.pathname + window.location.search + path);
     }
@@ -434,7 +398,7 @@ export default function SafeFiApp() {
   const fetchLiveData = async () => {
     setLoadingLive(true);
     try {
-      setLiveData(await readPublicPoolBalances());
+      setLiveData(await readPublicPoolBalances(getInjectedProvider()));
       setPoolError(false);
     } catch(e) {
       setLiveData(null);
@@ -578,9 +542,51 @@ export default function SafeFiApp() {
 // ═══════════════════════════════════════════════════════════
 // OVERVIEW TAB
 // ═══════════════════════════════════════════════════════════
+function PoolAccounting({pools, poolStatus}) {
+  const live = pools.balance != null;
+  const verified = pools.premiums != null && pools.deposits != null;
+  const metrics = [
+    ["Total premiums collected",pools.premiums,"Fees from protected transactions","#39dafa"],
+    ["Founding reserve deposits",pools.deposits,"Owner funding added to the protection reserve","#f7c969"],
+    ["Current pool balance",pools.balance,"TestUSDC held by the pool contract now","#41e69e"],
+  ];
+  return (
+    <section aria-label="Premium pool accounting" style={{background:"#101c2e",border:"1px solid #27394f",borderRadius:18,marginBottom:20,overflow:"hidden"}}>
+      <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(min(100%,245px),1fr))",gap:1,background:"#27394f"}}>
+        {metrics.map(([name,value,caption,color])=>(
+          <div key={name} style={{background:"#111e31",padding:"20px 22px",minWidth:0}}>
+            <h2 style={{fontSize:14,fontWeight:600,color:"#e4edf9",margin:0}}>{name}</h2>
+            <div style={{margin:"10px 0 6px",fontVariantNumeric:"tabular-nums",overflowWrap:"anywhere",fontSize:value==null?20:30,fontWeight:750,color}}>
+              {value ?? poolStatus}{value!=null && <span style={{fontSize:13,marginLeft:7,fontWeight:500}}>TestUSDC</span>}
+            </div>
+            <p style={{fontSize:13,lineHeight:1.5,color:"#a5b7ce",margin:0}}>{caption}</p>
+          </div>
+        ))}
+      </div>
+      <div style={{padding:"15px 22px",fontSize:13,lineHeight:1.7,color:"#b6c9df",overflowWrap:"anywhere"}}>
+        {verified && <div>
+          <strong style={{color:"#eef6ff",fontVariantNumeric:"tabular-nums"}}>{pools.premiums} + {pools.deposits} − {pools.claims}
+            {pools.other!=="0" && (pools.other.startsWith("-") ? " − "+pools.other.slice(1) : " + "+pools.other)}
+            {" = "}{pools.balance} TestUSDC</strong>
+          <div>Premiums plus deposits, less {pools.claims} TestUSDC sent for claim funding.
+            {pools.other!=="0" && <> Other net movements account for {pools.other} TestUSDC.</>}
+            {" "}The TestUSDT payout pilot is funded separately.</div>
+        </div>}
+        {live && !verified && <p role="status" style={{color:"#ffda86"}}>The pool balance is available. We could not verify the full premium and deposit history. Refresh to retry.</p>}
+        {live && pools.balance!==pools.ledger && <p>The five allocations total {pools.ledger} TestUSDC. Direct transfers can change the token balance without changing those allocations.</p>}
+        {live && <details style={{marginTop:6}}>
+          <summary style={{color:"#5ed9f6",cursor:"pointer"}}>How these figures are verified · Block {pools.block.toLocaleString("en-US")}</summary>
+          {pools.legacy ? "This pool records both types of inflow together. SafeFi checks each deposit and premium event against its allocation and reconciles their sum with the contract’s cumulative total." : "The contract reports premiums and founding reserve deposits separately."}
+          {" "}SafeFi reads the TestUSDC balance at the same block. Only premiums follow the five-way split.{" "}
+          <a href={"https://testnet.bscscan.com/address/"+CONTRACTS.premiumPool} style={{color:"#5ed9f6"}} target="_blank" rel="noopener noreferrer">View pool contract ↗</a>
+        </details>}
+      </div>
+    </section>
+  );
+}
+
 function OverviewTab({ pools, poolStatus, poolError, loadingLive, refreshPools, onPartnerApply, onTrack }) {
   const hasLivePools = pools.protection !== null;
-  const total = hasLivePools ? Object.values(pools).reduce((a,b)=>a+b,0) : null;
   return (
     <div style={{ animation:"fadeUp 0.4s ease" }}>
       <div style={{ marginBottom:28 }}>
@@ -591,8 +597,8 @@ function OverviewTab({ pools, poolStatus, poolError, loadingLive, refreshPools, 
         <button className="sf-track" onClick={onTrack}>Track purchases and claims →</button>
       </div>
 
+      <PoolAccounting pools={pools} poolStatus={poolStatus} />
       <div style={{ display:"grid", gridTemplateColumns:"repeat(auto-fit,minmax(200px,1fr))", gap:16, marginBottom:28 }}>
-        <StatCard label="Pool Ledger Total" value={hasLivePools ? total : poolStatus} suffix={hasLivePools ? " TestUSDC" : ""} accent="#00d4ff" icon="🛡️" sub="Public BSC Testnet accounting, not insured value" />
         <StatCard label="Protection Reserve" value={hasLivePools ? pools.protection : poolStatus} suffix={hasLivePools ? " TestUSDC" : ""} accent="#00ff88" icon="🏦" sub="Public testnet ledger balance" />
         <StatCard label="Deployed Contracts" value={21} accent="#00d4ff" icon="⛓️" sub="BSC Testnet" />
         <StatCard label="Earlier Sources Verified" value={17} accent="#00ff88" icon="✓" sub="New pilot verification pending" />
@@ -608,7 +614,7 @@ function OverviewTab({ pools, poolStatus, poolError, loadingLive, refreshPools, 
 
       <div className="sf-dual" style={{ display:"grid", gridTemplateColumns:"1.2fr 1fr", gap:20 }}>
         <Card accent="#00d4ff">
-          <CardTitle sub="Current public testnet ledger balances; percentages are the configured premium split">Pool Distribution</CardTitle>
+          <CardTitle sub="Current balances · Percentages apply to new premiums only">Pool Distribution</CardTitle>
           <PoolBar label="Protection Reserve" amount={pools.protection} pct={60} color="#00ff88" unavailableText={poolStatus} />
           <PoolBar label="Operational Pool"   amount={pools.operational} pct={15} color="#00d4ff" unavailableText={poolStatus} />
           <PoolBar label="Yield Vault"        amount={pools.yield}      pct={10} color="#ffd700" unavailableText={poolStatus} />
@@ -660,10 +666,11 @@ function PoolsTab({ pools, poolStatus, poolError, loadingLive, refreshPools }) {
     <div style={{ animation:"fadeUp 0.4s ease" }}>
       <div style={{ marginBottom:28 }}>
         <h1 style={{ fontSize:30, fontWeight:700, color:"#f1f5f9", letterSpacing:"-0.02em", marginBottom:6 }}>Pool <span style={{ background:"linear-gradient(90deg,#00d4ff,#00ff88)", WebkitBackgroundClip:"text", WebkitTextFillColor:"transparent" }}>Balances</span></h1>
-        <p style={{ color:"#475569", fontSize:14 }}>Public BSC Testnet ledger balances from the SafeFi PremiumPool contract. The percentages show how new premiums are allocated.</p>
+        <p style={{ color:"#475569", fontSize:14 }}>BSC Testnet · The percentages below apply to new premiums only. Founding deposits go entirely to the protection reserve.</p>
       </div>
+      <PoolAccounting pools={pools} poolStatus={poolStatus} />
       <div style={{ display:"flex", alignItems:"center", gap:12, marginBottom:18, flexWrap:"wrap" }}>
-        <span role="status" style={{ color:poolError ? "#f8d775" : "#64748b", fontSize:12 }}>{poolError ? "Public testnet balances could not be loaded. No wallet is needed to view them." : "These are protocol balances, not your personal wallet balance."}</span>
+        <span role="status" style={{ color:poolError ? "#f8d775" : "#64748b", fontSize:12 }}>{poolError ? "Public testnet balances could not be loaded. No wallet is needed to view them." : "Public protocol balances · No wallet required"}</span>
         <button onClick={refreshPools} disabled={loadingLive} style={{ background:"none", border:0, color:"#00d4ff", fontSize:12, cursor:"pointer" }}>{loadingLive ? "Refreshing…" : "Refresh balances"}</button>
       </div>
       <div style={{ display:"grid", gridTemplateColumns:"repeat(auto-fit,minmax(260px,1fr))", gap:18, marginBottom:24 }}>
@@ -986,7 +993,7 @@ function ContractsTab() {
   const contracts = [
     { num:"01", name:"SafeFiSFI", label:"Legacy testnet SFI", desc:"Earlier testnet claim token. This contract remains separate from the new mock-TestUSDT payout pilot.", addr:CONTRACTS.sfi, color:"#ffd700" },
     { num:"02", name:"SafeFiTeamAccountability", label:"TAD Registry", desc:"Testnet accountability registry for project status and culprit enforcement.", addr:CONTRACTS.tad, color:"#ff6b35" },
-    { num:"03", name:"SafeFiPremiumPool", label:"Premium Pool", desc:"Receives approved premiums and maintains the protection, operational, yield, ecosystem, and recovery ledgers.", addr:CONTRACTS.premiumPool, color:"#00ff88" },
+    { num:"03", name:"SafeFiPremiumPool", label:"Premium Pool", desc:"Holds TestUSDC. The Pools page separates premium income, founding reserve deposits and the current token balance.", addr:CONTRACTS.premiumPool, color:"#00ff88" },
     { num:"04", name:"SafeFiProtectedTransferRouter", label:"Protected Transfer Router", desc:"Optional route for existing BEP-20 tokens. Charges the explicit premium and records coverage.", addr:CONTRACTS.protectedTransferRouter, color:"#00d4ff" },
     { num:"05", name:"SafeFiPremiumCollector", label:"Premium Collector", desc:"Receives partner-token premiums before approved conversion and forwarding to PremiumPool.", addr:CONTRACTS.premiumCollector, color:"#00d4ff" },
     { num:"06a", name:"SafeFiClaimStore", label:"Claim Store", desc:"Dedicated claim data storage used by the active ClaimEngine.", addr:CONTRACTS.claimStore, color:"#a855f7" },
