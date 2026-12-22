@@ -1,10 +1,22 @@
 # SafeFi Smart Contracts
 
-> ⚠️ **TESTNET ONLY** — All contracts below are deployed exclusively on BNB Chain Testnet (Chain ID: 97). No mainnet deployment exists. Mainnet launch will occur after a full smart contract audit by Certik or Hacken.
+## PremiumPool accounting on BSC Testnet
 
----
+The [Pools page](https://safefi.net/#pools) uses the [pilot pool](https://testnet.bscscan.com/address/0x31E78650D330A51f4979a22b6d11d696EAD65A65) and [TestUSDC](https://testnet.bscscan.com/address/0xA6DD768593300d443cEd0f2d57dc534adFCE5EcE) on chain 97. All amounts use six decimals. These are mock assets.
 
-## Deployed Addresses (BNB Chain Testnet — Chain ID: 97)
+- **Total premiums collected** counts gross fees from approved adapters. Only these fees follow the five-way split.
+- **Founding reserve deposits** counts all owner deposits through `depositFoundingReserve`. The full deposit goes to protection.
+- **Current pool balance** reads `TestUSDC.balanceOf(pool)`. Claims, withdrawals, direct transfers and deployed yield can change this amount independently of both lifetime counters.
+
+The immutable pilot combined the two inflows in `totalPremiumsReceivedUSD` and emitted `PremiumReceived` for both. The website reconciles the complete inflow events with that counter at a finalized block. The initial six receipts in `src/pool-checkpoint.json` reconcile at block 150009749. In TestUSDC, 1.02 premiums + 2.997 founding deposits - 0.999 claim funding = 3.018 held. The separate mock TestUSDT payout route has its own funding.
+
+The scheduled pool sync saves verified history separately from claims. When the event history cannot be reconciled, the UI withholds the split and still reports independently verified cash. To recover a prolonged gap after a counter change, backfill finalized `PremiumReceived` logs from the last verified block using an archival provider, verify the block hash and the sum against the on-chain counter, then update the checkpoint.
+
+### Source for the next deployment
+
+`SafeFiPremiumPool.sol` v1.1 adds `totalFoundingReserveDepositsUSD`, `FoundingReserveDeposited`, and `getPoolAccounting()` returning premiums, deposits and current cash in that order. Only `receivePremium` increments `totalPremiumsReceivedUSD`. A reserve report also emits `PoolAccountingReport`. This source has not been deployed to the pilot address. An independent deployment starts with empty counters. Any transition requires a separately tested migration of the router, permissions and reserve integrations.
+
+## Earlier testnet addresses (historical reference only)
 
 | Contract | Address | Purpose |
 |----------|---------|---------|
