@@ -1,6 +1,7 @@
 import { Interface, ZeroAddress, formatUnits, parseUnits, getAddress, isHexString } from "ethers";
 import { rpcClient, logEndpoint, readEndpoint, pilot } from "./claim-index.mjs";
 import { premiumPool } from "./safefi-pilot.mjs";
+import {readClaimFunding} from "./claim-funding.mjs";
 import seed from "./pool-checkpoint.json" with { type: "json" };
 
 // This immutable deployment used a single inflow counter. Never apply its
@@ -131,7 +132,10 @@ export async function readPublicPoolBalances(provider) {
   for (const rpc of clients) {
     try {
       const {data,historyError} = await readBothPools(rpc,snapshot);
-      if (!historyError) return data;
+      if (!historyError) {
+        if(data.current) data.funding=await readClaimFunding(rpc,data.block,data.current).catch(()=>null);
+        return data;
+      }
       partial ??= data;
     } catch { /* Try the next independent testnet endpoint. */ }
   }

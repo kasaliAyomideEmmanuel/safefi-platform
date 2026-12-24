@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from "react";
+import ClaimFunding from "./ClaimFunding.jsx";
 import { legacyPool, readPublicPoolBalances } from "./pool-accounting.mjs";
 import { premiumPool } from "./safefi-pilot.mjs";
 import ClaimTracker from "./ClaimTracker.jsx";
@@ -570,7 +571,7 @@ function PoolAccounting({pools, poolStatus}) {
             {" = "}{pools.balance} TestUSDC</strong>
           <div>Premiums plus deposits, less {pools.claims} TestUSDC sent for claim funding.
             {pools.other!=="0" && <> Other net movements account for {pools.other} TestUSDC.</>}
-            {" "}The TestUSDT payout pilot is funded separately.</div>
+            {" "}TestUSDT payouts are tracked separately from reserve spending.</div>
         </div>}
         {live && !verified && <p role="status" style={{color:"#ffda86"}}>The pool balance is available. We could not verify the full premium and deposit history. Refresh to retry.</p>}
         {live && pools.balance!==pools.ledger && <p>The five allocations total {pools.ledger} TestUSDC. Direct transfers can change the token balance without changing those allocations.</p>}
@@ -578,7 +579,7 @@ function PoolAccounting({pools, poolStatus}) {
           <h3 style={{fontSize:14,margin:"0 0 10px",color:"#edf6ff"}}>Where the TestUSDC is held</h3>
           <div style={{display:"grid",gap:12,gridTemplateColumns:"repeat(auto-fit,minmax(min(100%,240px),1fr))"}}>
             {[[pools.original,legacyPool,"Original pool","Funds the earlier SFI claim route."],
-              [pools.current,CONTRACTS.premiumPool,"Upgraded pool","Collects new premiums. Claim withdrawals are disabled."]].map(([row,address,name,desc])=>(
+              [pools.current,CONTRACTS.premiumPool,"Upgraded pool","Collects premiums from the upgraded route."]].map(([row,address,name,desc])=>(
               <div key={address} style={{border:"1px solid #294259",background:"#0c1726",borderRadius:12,padding:"12px 14px"}}>
                 <a href={"https://testnet.bscscan.com/address/"+address} target="_blank" rel="noopener noreferrer" style={{color:"#65deff",fontWeight:650}}>{name} ↗</a>
                 <div style={{fontSize:19,fontWeight:700,color:"#eef7ff",fontVariantNumeric:"tabular-nums"}}>{row.balance} TestUSDC</div>
@@ -588,6 +589,7 @@ function PoolAccounting({pools, poolStatus}) {
             ))}
           </div>
         </div>}
+        {pools.current && <ClaimFunding current={pools.current} funding={pools.funding} />}
         {live && <details style={{marginTop:6}}>
           <summary style={{color:"#5ed9f6",cursor:"pointer"}}>How these figures are verified · Block {pools.block.toLocaleString("en-US")}</summary>
           {pools.current ? "The original pool’s event history separates deposits from fees. The upgraded pool has separate lifetime counters. The totals above combine both pools once at the same finalized block." : pools.legacy ? "This pool records both types of inflow together. SafeFi checks each deposit and premium event against its allocation and reconciles their sum with the contract’s cumulative total." : "The contract reports premiums and founding reserve deposits separately."}
@@ -670,7 +672,7 @@ function OverviewTab({ pools, poolStatus, poolError, loadingLive, refreshPools, 
 // ═══════════════════════════════════════════════════════════
 function PoolsTab({ pools, poolStatus, poolError, loadingLive, refreshPools }) {
   const poolDefs = [
-    { name:"Protection Reserve", key:"protection", pct:"60%", color:"#00ff88", icon:"🛡️", desc:"Only the original pool funds the earlier SFI claim route. The mock TestUSDT pilot is funded separately." },
+    { name:"Protection Reserve", key:"protection", pct:"60%", color:"#00ff88", icon:"🛡️", desc:"The original reserve backs earlier SFI claims. See TestUSDT claim funding above for the upgraded reserve." },
     { name:"Operational Pool",   key:"operational",pct:"15%", color:"#00d4ff", icon:"⚙️", desc:"Funds team operations, infrastructure costs, legal compliance, and day-to-day protocol management." },
     { name:"Yield Vault",        key:"yield",      pct:"10%", color:"#ffd700", icon:"📈", desc:"Accounting allocation for future yield strategies. No live Aave or Compound deployment is shown." },
     { name:"Ecosystem Pool",     key:"ecosystem",  pct:"10%", color:"#a855f7", icon:"🌱", desc:"Community grants, strategic partnerships, growth initiatives, and ecosystem development." },
@@ -809,7 +811,7 @@ function VerificationCentre({ wallet, token }) {
     <div style={{ display:"grid", gridTemplateColumns:"repeat(auto-fit,minmax(260px,1fr))", gap:16 }}>
       {items.map(([title, href, detail]) => <Card key={title} accent="#00d4ff"><h2 style={{ color:"#e2e8f0", fontSize:17, marginBottom:10 }}>{title}</h2><p style={{ color:"#94a3b8", fontSize:13, lineHeight:1.6, marginBottom:14 }}>{detail}</p><a href={href} target="_blank" rel="noreferrer" style={{ color:"#00d4ff", fontSize:13 }}>Inspect on BscScan ↗</a></Card>)}
     </div>
-    <p style={{ marginTop:22, color:"#f8d775", fontSize:13 }}>Purchase receipts and protected-transfer receipts are separate registries. The mock-TestUSDT pilot used a purchase receipt with manual monitor approval; it is not wired into automatic incident eligibility or the existing PremiumPool reserve.</p>
+    <p style={{ marginTop:22, color:"#f8d775", fontSize:13 }}>Purchase receipts and protected-transfer receipts are separate registries. Two monitors review each simulated TestUSDT payout. The Pools page shows whether the upgraded reserve can replenish the payout contract.</p>
   </div>;
 }
 
@@ -1030,7 +1032,7 @@ function ContractsTab() {
     { num:"16", name:"SafeFiPurchaseCoverageRegistry", label:"Purchase Coverage Registry", desc:"Records coverage receipts for protected purchases on BSC Testnet. Independent audit is pending.", addr:CONTRACTS.purchaseCoverageRegistry, color:"#00ff88" },
     { num:"17", name:"SafeFiProtectedPurchaseRouter", label:"Protected Purchase Router", desc:"Testnet pilot using TestUSDC and a mock DEX route; 0.10% explicit premium. No real liquidity.", addr:CONTRACTS.protectedPurchaseRouter, color:"#00d4ff" },
     { num:"18", name:"TestUSDT", label:"Mock TestUSDT", desc:"Openly mintable six-decimal test token with no monetary value. The pilot uses it for direct test payouts.", addr:CONTRACTS.testUsdt, color:"#64748b" },
-    { num:"19", name:"SafeFiUSDTClaimSettlement", label:"Mock-USDT Claim Pilot", desc:"Separately funded testnet payout contract. Two matching approvals trigger payment to the purchase recipient. Report intake is off-chain. This pilot has no independent audit.", addr:CONTRACTS.usdtClaimSettlement, color:"#00ff88" },
+    { num:"19", name:"SafeFiUSDTClaimSettlement", label:"Mock-USDT Claim Pilot", desc:"Pre-funded testnet payout contract. Two matching approvals trigger payment to the purchase recipient. Report intake is off-chain. This pilot has no independent audit.", addr:CONTRACTS.usdtClaimSettlement, color:"#00ff88" },
   ];
 
   return (

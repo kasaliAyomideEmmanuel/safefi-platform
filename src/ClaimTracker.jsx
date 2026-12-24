@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { formatUnits, getAddress } from "ethers";
 import { advance, checkpoint, groupReceipts, logEndpoint, pilot, readEndpoint, rpcClient, verifyRows, walletView } from "./claim-index.mjs";
 import { savedReport } from "./claim-request.mjs";
+import {bridgePurchase,readClaimReplenishment} from "./claim-funding.mjs";
 import "./ClaimTracker.css";
 
 const explorer = "https://testnet.bscscan.com";
@@ -112,7 +113,21 @@ export function useTracker() {
   return {data,busy,error,refresh:()=>setRevision(n=>n+1)};
 }
 
-function Receipt({row,expanded,toggle,onReport}) {
+function TrialFunding({row,block}){
+  const [result,setResult]=useState(null);
+  useEffect(()=>{
+    const ctl=new AbortController();
+    readClaimReplenishment(rpcClient(readEndpoint,ctl.signal),block,row.id,row.payout.claimId)
+      .then(paid=>{if(!ctl.signal.aborted)setResult({block,paid})})
+      .catch(()=>{if(!ctl.signal.aborted)setResult({block,error:true})});
+    return ()=>ctl.abort();
+  },[block,row.id,row.payout.claimId]);
+  return <p>{result?.block!==block?"Checking reserve funding…":result.error?"Reserve funding unavailable.":result.paid?
+    "The upgraded pool replenished "+format(row.payout.amount)+" TestUSDT. The recipient was paid once.":
+    "The payout is recorded. Reserve replenishment is unconfirmed."} <a href="#pools">View pool balances →</a></p>;
+}
+
+function Receipt({row,expanded,toggle,onReport,block}) {
   const submitted=expanded && savedReport(row);
   const {purchase,claims,payout,status}=row;
   const approvalCount=Math.max(0,...claims.map(c=>c.approvals.length));
@@ -157,6 +172,8 @@ function Receipt({row,expanded,toggle,onReport}) {
           {status==="expired" && claims.length>0 && <p>The pilot window closed before payment.</p>}
         </div>
       </div>
+      {row.purchase.hash===bridgePurchase && <div className="cf-receipt"><strong>Pool upgrade simulation · Mock assets</strong>
+        {payout && <TrialFunding row={row} block={block}/>}</div>}
       <CopyId label="Coverage ID" value={row.id}/>
       <a href={"#developers/verify/"+row.id}>Verify this coverage receipt →</a>
       {status==="none" && <div className="cf-receipt">{submitted ? <p>Submitted for review · {submitted.reference} · Saved on this device</p> : <>
@@ -246,7 +263,7 @@ export default function ClaimTracker({wallet,connectWallet,connecting,onBuy,pers
       {!data ? <p className="ct-empty">Loading receipts and approvals…</p> :
         filtered.length ? <>
           <div className="ct-labels" aria-hidden="true"><span>Purchase</span><span>Premium</span><span>Approvals</span><span>Recovery</span><span>Status</span><span/></div>
-          {filtered.slice(0,limit).map(row=><Receipt row={row} key={row.id} onReport={onReport} expanded={open===row.id || open===row.purchase.hash}
+          {filtered.slice(0,limit).map(row=><Receipt block={data.block} row={row} key={row.id} onReport={onReport} expanded={open===row.id || open===row.purchase.hash}
             toggle={()=>setOpen(open===row.id || open===row.purchase.hash?null:row.id)}/>)}
           {filtered.length>limit && <button className="ct-link ct-more" onClick={()=>setLimit(n=>n+10)}>Show more purchases</button>}
         </> : <div className="ct-empty">
