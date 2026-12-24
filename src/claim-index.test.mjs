@@ -918,3 +918,31 @@ test("checkout blocks an old pool, revoked recorder or missing adapter before wa
   for(const override of [{premiumPool:legacyPool},{coverageRegistry:other},{authorizedRecorder:false},{isApprovedAdapter:false}])
     await assert.rejects(checkPoolRoute(rpc(override),"0x1234"),/Purchases are on hold/);
 });
+
+import {summarizeFunding,readClaimFunding,readClaimReplenishment} from "./claim-funding.mjs";
+const bridgeState={paused:false,emergency:false,repaid:100n,locked:100n,inventory:500n,cash:98000000n};
+const currentReserve={claims:"0.0001",protection:"0.0005"};
+test("replenishment tracks one reserve debit and excludes separate mock inventory",()=>{
+  assert.deepEqual(summarizeFunding(currentReserve,bridgeState),{
+    repaid:"0.0001",available:"0.0005",inventory:"0.0005",cash:"98",status:"connected"
+  });
+  const limited=overrides=>summarizeFunding(currentReserve,{...bridgeState,...overrides});
+  assert.equal(limited({inventory:90n}).available,"0.00009");
+  assert.equal(limited({inventory:900n}).available,"0.0005");
+  assert.equal(limited({inventory:0n}).status,"empty");
+  assert.equal(limited({paused:true}).available,"0");
+  assert.equal(limited({emergency:true}).status,"paused");
+  assert.throws(()=>limited({locked:99n}));
+  assert.throws(()=>limited({repaid:99n}));
+});
+test("no replenishment claim before deployment or with missing or unrelated code",async()=>{
+  const mock=(code,chain="0x61")=>async(method,args)=>{
+    if(method==="eth_chainId")return chain;
+    assert.equal(method,"eth_getCode");assert.equal(args[1],"0x10");return code;
+  };
+  assert.deepEqual(await readClaimFunding(mock("0x"),16,currentReserve),{status:"offline"});
+  assert.equal(await readClaimReplenishment(mock("0x"),16),false);
+  await assert.rejects(readClaimFunding(mock("0x1234"),16,currentReserve));
+  await assert.rejects(readClaimFunding(mock("0x","0x38"),16,currentReserve));
+  await assert.rejects(readClaimReplenishment(mock("0xabcd"),16));
+});
