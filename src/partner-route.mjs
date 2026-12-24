@@ -1,3 +1,4 @@
+import { checkPoolRoute } from "./safefi-pilot.mjs";
 import { Interface, ZeroAddress } from "ethers";
 import { pilot, rpcClient, logEndpoint } from "./claim-index.mjs";
 import { canIssue } from "./partner-policy.mjs";
@@ -50,7 +51,10 @@ export function pilotRestriction(record,route){
 export async function checkPilot(){
   try {
     const [record,route]=await Promise.all([directory(pilot.partnerToken),readRoute(pilot.partnerToken)]);
-    return pilotRestriction(record,route);
+    const restriction=pilotRestriction(record,route);
+    if(restriction)return restriction;
+    await checkPoolRoute(rpcClient(logEndpoint),"0x"+route.block.toString(16));
+    return "";
   } catch { return "Partner status could not be verified. Retry before purchasing."; }
 }
 export function disableData(route) {

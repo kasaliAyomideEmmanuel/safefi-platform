@@ -1,4 +1,4 @@
-import { Interface, ZeroAddress, formatUnits, getAddress, isHexString } from "ethers";
+import { Interface, ZeroAddress, formatUnits, parseUnits, getAddress, isHexString } from "ethers";
 import { rpcClient, logEndpoint, readEndpoint, pilot } from "./claim-index.mjs";
 import { premiumPool } from "./safefi-pilot.mjs";
 import seed from "./pool-checkpoint.json" with { type: "json" };
@@ -71,7 +71,7 @@ async function extend(snapshot, head, combined, rpc) {
   return {...totals,snapshot:next};
 }
 
-export async function readPool(rpc, snapshot=seed, address=premiumPool) {
+export async function readPool(rpc, snapshot=seed, address=legacyPool) {
   const pool = getAddress(address);
   const legacy = pool === legacyPool;
   const [chain,head] = await Promise.all([rpc("eth_chainId"),rpc("eth_getBlockByNumber",["finalized",false])]);
@@ -106,6 +106,21 @@ export async function readPool(rpc, snapshot=seed, address=premiumPool) {
   return {data,snapshot:next};
 }
 
+// Keep the legacy sync job pinned to V1. Both pools are read at a single
+// finalized block. They have separate balances and different claim permissions.
+export async function readBothPools(rpc,snapshot,active=premiumPool) {
+  if (active===legacyPool) return readPool(rpc,snapshot,legacyPool);
+  const head=await rpc("eth_getBlockByNumber",["finalized",false]);
+  const pinned=(method,args)=>method==="eth_getBlockByNumber" && args[0]==="finalized" ? head : rpc(method,args);
+  const [first,second]=await Promise.all([readPool(pinned,snapshot,legacyPool),readPool(pinned,null,active)]);
+  const old=first.data, current=second.data;
+  const data={block:current.block,original:old,current,legacy:false};
+  for(const field of ["balance","premiums","deposits","claims","other","ledger","protection","operational","yield","ecosystem","recovery"]){
+    if(old[field]!=null && current[field]!=null) data[field]=amount(parseUnits(old[field],6)+parseUnits(current[field],6));
+  }
+  return {data,historyError:first.historyError};
+}
+
 export async function readPublicPoolBalances(provider) {
   const saved = await fetch("/.netlify/functions/pool-snapshot",{signal:AbortSignal.timeout(4000)})
     .then(r => r.ok ? r.json() : null).catch(()=>null);
@@ -115,7 +130,7 @@ export async function readPublicPoolBalances(provider) {
   let partial;
   for (const rpc of clients) {
     try {
-      const {data,historyError} = await readPool(rpc,snapshot);
+      const {data,historyError} = await readBothPools(rpc,snapshot);
       if (!historyError) return data;
       partial ??= data;
     } catch { /* Try the next independent testnet endpoint. */ }

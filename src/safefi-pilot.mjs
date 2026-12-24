@@ -3,7 +3,7 @@
 import { BrowserProvider, Contract, Interface, getAddress, isHexString, parseUnits, keccak256, ZeroAddress } from "ethers";
 
 export const contracts = {
-  router: "0xEb1caf34ad163f7A1F04BD7d1642c426591D7c45",
+  router: "0x7F5F1752f776E9387D1167064bbF35461FFAeC22",
   registry: "0xD94f046eB08Fe31D4c8189f42febc8461bC44b6a",
   payment: "0xA6DD768593300d443cEd0f2d57dc534adFCE5EcE",
   partner: "0x741C99E54FADc1A141E8cAa74c9c00Ecd37340dc",
@@ -77,7 +77,7 @@ async function account(provider,expected) {
 // The partner exchange uses a fixed 1:1 test rate in whole tokens.
 export const partnerExchangeHash="0x757a101f6c4f70df9cf8c2aa1f4408b8a41f81fb260b90e8a42a4bb6cedd423a";
 export const teamRegistry="0xE5837834c919507FA551A23Cde590eD6A3738C4A";
-export const premiumPool="0x31E78650D330A51f4979a22b6d11d696EAD65A65";
+export const premiumPool="0x27e60cc11a02B9947511Fe961c9d0EE4B43485A4";
 export const partnerABI=new Interface([
   "function router() view returns(address)", "function payment() view returns(address)",
   "function partner() view returns(address)", "function outputDecimals() view returns(uint8)",
@@ -89,7 +89,7 @@ export const partnerABI=new Interface([
 ]);
 export function partnerAddress(input){
   const token=getAddress(input);
-  check(![ZeroAddress,teamRegistry,premiumPool,...Object.values(contracts)].includes(token),"Use your own test token contract.");
+  check(![ZeroAddress,teamRegistry,premiumPool,"0x31E78650D330A51f4979a22b6d11d696EAD65A65","0xEb1caf34ad163f7A1F04BD7d1642c426591D7c45",...Object.values(contracts)].includes(token),"Use your own test token contract.");
   return token;
 }
 export function requireListing(entry,token){
@@ -114,6 +114,16 @@ export async function checkExchange(token,dex,rpc,block){
   check(router===contracts.router && payment===contracts.payment && partner===token &&
     precision===decimals && decimals<=18n,"Unexpected exchange pair or token decimals.");
   return {decimals:Number(decimals),liquidity};
+}
+export async function checkPoolRoute(rpc,block) {
+  const call=readAt(rpc,block);
+  const [pool,registry,recorder,adapter]=await Promise.all([
+    call(contracts.router,"premiumPool"),call(contracts.router,"coverageRegistry"),
+    call(contracts.registry,"authorizedRecorder",contracts.router),
+    call(premiumPool,"isApprovedAdapter",contracts.router)
+  ]);
+  check(pool===premiumPool && registry===contracts.registry && recorder && adapter,
+    "The new pool or receipt registry is unavailable. Purchases are on hold.");
 }
 export async function checkTeam(token,rpc,block){
   const call=readAt(rpc,block);
@@ -161,6 +171,7 @@ async function prepare(provider,input,expectedAccount,asset=contracts.partner) {
   const entry=record.entry;
   let offer;
   if(demo){
+    await checkPoolRoute(rpc,blockTag);
     check(entry===null || (entry?.chain===97 && entry.token===partner &&
       entry.status==="approved" && ["green","blue"].includes(entry.rating)), "Restricted partner");
     check(!paused && config.enabled && config.ratePPM===1000n && config.paymentToken===contracts.payment &&

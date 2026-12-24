@@ -5,7 +5,7 @@ import initial from "./claim-checkpoint.json" with { type: "json" };
 // different receipt types and are deliberately outside this index.
 export const pilot = {
   purchaseCoverageRegistry: "0xD94f046eB08Fe31D4c8189f42febc8461bC44b6a",
-  protectedPurchaseRouter: "0xEb1caf34ad163f7A1F04BD7d1642c426591D7c45",
+  protectedPurchaseRouter: "0x7F5F1752f776E9387D1167064bbF35461FFAeC22",
   usdtClaimSettlement: "0xe38444567a4697B766A38F1756820796CE687458",
   testUSDC: "0xA6DD768593300d443cEd0f2d57dc534adFCE5EcE",
   testUsdt: "0xC694e7aB3c16616A30778997F17a0d77DEBbCfb7",

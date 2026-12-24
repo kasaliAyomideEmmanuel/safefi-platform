@@ -80,7 +80,7 @@ test("checkpoint advances with no gaps and rejects incomplete history",async()=>
   assert.deepEqual(calls,[[b+1,b+9000],[b+9001,b+9100]]);
   assert.equal(result.block,b+9100);
   assert.equal(result.behind,0);
-  await assert.rejects(advance(checkpoint,simulated(4).rpc),/Missing purchase/);
+  await assert.rejects(advance(checkpoint,simulated(rows.length+1).rpc),/Missing purchase/);
   await assert.rejects(advance(checkpoint,async()=>"0x38"),/Wrong network/);
   await assert.rejects(advance({...checkpoint,hash:"0x00"},rpc),/Checkpoint changed/);
   await assert.rejects(advance(checkpoint,async()=>{throw Error("offline");}),/offline/);
@@ -96,7 +96,8 @@ import { normalize, reference, statement, types, validateReceipt, windowSeconds 
 
 const origin="https://safefi.net";
 const recipient=Wallet.createRandom();
-const openRow={...rows.find(r=>!r.payout),recipient:recipient.address};
+// These cases test the original 10 TestUSDC purchase, including its 9.99 net limit.
+const openRow={...rows.find(r=>r.id==="0xba3bcc8678339a281d949d3286aa7e821d033864764d7c87f45b86dccb4e97bc"),recipient:recipient.address};
 const details={coverageId:openRow.id,purchaseHash:openRow.purchase.hash,recipient:recipient.address,category:types[0],
   incidentTime:openRow.purchase.time+120,loss:"1.5",description:"The mock purchase returned fewer test tokens than I expected.",
   evidence:"https://testnet.bscscan.com/tx/"+openRow.purchase.hash,signedAt:at,agreed:true};
@@ -543,7 +544,7 @@ test("public purchase status and checkout share the same route restrictions",()=
 
 import { Interface } from "ethers";
 import { handleCoverage, registryABI } from "./coverage-service.mjs";
-import { contracts, interfaces, calculateQuote, recordedPurchase, quote, buy, approveExact } from "./safefi-pilot.mjs";
+import { partnerABI, checkPoolRoute, contracts, interfaces, calculateQuote, recordedPurchase, quote, buy, approveExact } from "./safefi-pilot.mjs";
 
 const coverageURL=origin+"/.netlify/functions/coverage?lookup=";
 function coverageMock({time=at,network=97,wrong=false,usedOverride=false,paused=false}={}){
@@ -626,7 +627,9 @@ test("adapter refuses wrong chains, suspended routes, changed quotes and non-exa
     if(["eth_accounts","eth_requestAccounts"].includes(method))return [wallet];
     if(method==="eth_sendTransaction")writes++;
     if(method!=="eth_call")throw Error("Unexpected request "+method);
-    const fn=router.parseTransaction(params[0])||asset.parseTransaction(params[0])||dex.parseTransaction(params[0]);
+    const fn=router.parseTransaction(params[0])||asset.parseTransaction(params[0])||dex.parseTransaction(params[0])||partnerABI.parseTransaction(params[0]);
+    if(["premiumPool","authorizedRecorder","isApprovedAdapter"].includes(fn.name))
+      return partnerABI.encodeFunctionResult(fn.name,[fn.name==="premiumPool"?checkoutPool:true]);
     const result={paused:[false],integrations:[contracts.payment,contracts.dex,1000n,true],
       getPath:[[contracts.payment,contracts.partner]],coverageRegistry:[contracts.registry],executionBPS:[bps],
       balanceOf:[100000000n],allowance:[allowance]}[fn.name];
@@ -856,4 +859,62 @@ test("a new pool uses its own native accounting and checks actual cash",async()=
   assert.equal(data.premiums,"1.02");
   assert.equal(data.deposits,"2.997");
   await assert.rejects(readPool(rpc(3),null,other),/balance mismatch/);
+});
+
+import { readBothPools } from "./pool-accounting.mjs";
+import { premiumPool as checkoutPool } from "./safefi-pilot.mjs";
+test("two generations use one block, keep historical claims, and sum only actual pool cash",async()=>{
+  const newer="0x27e60cc11a02B9947511Fe961c9d0EE4B43485A4";
+  let heads=0;
+  const combined=(opts={})=>async(method,args)=>{
+    if(method==="eth_getBlockByNumber"&&args[0]==="finalized")heads++;
+    if(method==="eth_call"){
+      const tx=args[0],fn=poolAbi.parseTransaction(tx);
+      if(tx.to===newer||(fn.name==="balanceOf"&&fn.args[0]===newer)){
+        assert.equal(Number(args[1]),poolCheckpoint.block+8);
+        const values={USDC:[pilot.testUSDC],getPoolBalances:[600,150,100,100,50],getPoolAccounting:[1000,0,1000],balanceOf:[1000],totalClaimsPaidUSD:[0]};
+        return poolAbi.encodeFunctionResult(fn.name,values[fn.name]);
+      }
+    }
+    return poolRpc(opts)(method,args);
+  };
+  const {data}=await readBothPools(combined(),poolCheckpoint,newer);
+  assert.equal(heads,1);
+  assert.equal(data.original.balance,"3.018");assert.equal(data.current.balance,"0.001");
+  assert.equal(data.balance,"3.019");assert.equal(data.premiums,"1.021");
+  assert.equal(data.claims,"0.999");assert.equal(data.deposits,"2.997");
+  assert.equal(data.protection,"2.6106");assert.equal(data.other,"0");
+  const partial=await readBothPools(combined({counter:4017001n}),poolCheckpoint,newer);
+  assert.ok(partial.historyError);assert.equal(partial.data.balance,"3.019");
+  assert.equal(partial.data.premiums,undefined);
+  assert.equal(partial.data.current.premiums,"0.001");
+  const single=await readBothPools(combined(),poolCheckpoint,legacyPool);
+  assert.equal(single.data.balance,"3.018");
+  assert.equal(contracts.router,pilot.protectedPurchaseRouter);
+  assert.equal(checkoutPool,newer);
+});
+
+test("upgrade purchase retains previous receipts and paid coverage",()=>{
+  const proof=rows.find(row=>row.id==="0x8b95d5dba3eaa178094f9654db1c99adc4d7668c096a1e098a07a9297ad5dd34");
+  assert.equal(proof.purchase.hash,"0x91b26841b2b7ce9374ef4479734909c5140550b88e0213ec7f1a5f118ee744a9");
+  assert.equal(proof.premium,1000n);assert.equal(proof.gross,1000000n);
+  assert.equal(proof.output,989010n);assert.equal(proof.payout,null);
+  assert.equal(rows.filter(r=>r.payout).length,2);
+  assert.equal(contracts.router,"0x7F5F1752f776E9387D1167064bbF35461FFAeC22");
+  assert.equal(contracts.registry,"0xD94f046eB08Fe31D4c8189f42febc8461bC44b6a");
+});
+
+test("checkout blocks an old pool, revoked recorder or missing adapter before wallet approval",async()=>{
+  const rpc=(overrides={})=>async(method,[tx,block])=>{
+    assert.equal(block,"0x1234");assert.equal(method,"eth_call");
+    const fn=partnerABI.parseTransaction(tx);
+    const expected={premiumPool:contracts.router,coverageRegistry:contracts.router,authorizedRecorder:contracts.registry,isApprovedAdapter:checkoutPool};
+    assert.equal(expected[fn.name],tx.to);
+    if(fn.args.length)assert.equal(fn.args[0],contracts.router);
+    const answers={premiumPool:checkoutPool,coverageRegistry:contracts.registry,authorizedRecorder:true,isApprovedAdapter:true,...overrides};
+    return partnerABI.encodeFunctionResult(fn.name,[answers[fn.name]]);
+  };
+  await checkPoolRoute(rpc(),"0x1234");
+  for(const override of [{premiumPool:legacyPool},{coverageRegistry:other},{authorizedRecorder:false},{isApprovedAdapter:false}])
+    await assert.rejects(checkPoolRoute(rpc(override),"0x1234"),/Purchases are on hold/);
 });
