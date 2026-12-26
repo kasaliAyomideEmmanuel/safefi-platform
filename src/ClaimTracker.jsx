@@ -117,7 +117,7 @@ function TrialFunding({row,block}){
   const [result,setResult]=useState(null);
   useEffect(()=>{
     const ctl=new AbortController();
-    readClaimReplenishment(rpcClient(readEndpoint,ctl.signal),block,row.id,row.payout.claimId)
+    readClaimReplenishment(rpcClient(readEndpoint,ctl.signal),block,row.id,row.payout.claimId,row.payout.settlement)
       .then(paid=>{if(!ctl.signal.aborted)setResult({block,paid})})
       .catch(()=>{if(!ctl.signal.aborted)setResult({block,error:true})});
     return ()=>ctl.abort();
@@ -158,12 +158,13 @@ function Receipt({row,expanded,toggle,onReport,block}) {
         <div>
           <h3>Claim activity</h3>
           {claims.length===0 && <p>{status==="expired"?"The 30-day pilot window closed without a payout.":"Receipt recorded. No monitor has approved a claim for this purchase."}</p>}
-          {claims.map((claim,i)=><div key={claim.id} className="ct-claim">
+          {claims.map((claim,i)=><div key={claim.settlement+claim.id} className="ct-claim">
+            <ScanLink address={claim.settlement}>{claim.settlement===pilot.legacySettlement?"Original settlement":"Independent settlement"}</ScanLink>
             {claims.length>1 && <b>Claim {i+1} · {claim.approvals.length} of 2 approvals</b>}
             {claim.approvals.map((a,j)=><div className="ct-event" key={a.hash}>
               <Icon name="check" size={16}/><div><ScanLink hash={a.hash}>Monitor {j+1} approved</ScanLink><small>{date(a.time)} · {short(a.monitor)}</small></div>
             </div>)}
-            {payout?.claimId===claim.id && <div className="ct-event"><Icon name="incoming" size={16}/><div>
+            {payout?.claimId===claim.id && payout.settlement===claim.settlement && <div className="ct-event"><Icon name="incoming" size={16}/><div>
               <ScanLink hash={payout.hash}>{format(payout.amount)} TestUSDT paid</ScanLink>
               <small>{date(payout.time)} · Receipt used</small></div></div>}
             <CopyId label="Claim ID" value={claim.id}/>
@@ -279,7 +280,7 @@ export default function ClaimTracker({wallet,connectWallet,connecting,onBuy,pers
     <div className="ct-foot">
       <p><b>Testnet only.</b> Two monitors must approve each payment. A receipt alone does not guarantee a payout. Mock tokens have no cash value. Reports go to SafeFi privately. This tracker shows on-chain activity only.</p>
       <p>Open a purchase to view its transaction, coverage ID and approval history.</p>
-      <p>Updates every 30 seconds while this page is visible. Spending follows the buyer and payments follow the recipient. <ScanLink address={pilot.purchaseCoverageRegistry}>Purchase registry</ScanLink> <ScanLink address={pilot.usdtClaimSettlement}>Settlement contract</ScanLink></p>
+      <p>Updates every 30 seconds while this page is visible. The current contract blocks the buyer and recipient wallets from approving their own claims. <ScanLink address={pilot.purchaseCoverageRegistry}>Purchase registry</ScanLink> <ScanLink address={pilot.usdtClaimSettlement}>Current settlement</ScanLink> <ScanLink address={pilot.legacySettlement}>Original settlement</ScanLink></p>
     </div>
   </section>;
 }

@@ -309,7 +309,8 @@ function Contracts(){
     <h3>Event sequence</h3>
     <p>Filter by chain and emitting contract before decoding topics. The registry event precedes the router event within the same transaction. Count the coverage ID only once. Check confirmations and handle replaced or removed logs.</p>
     <Code title="Registry → router → settlement">{[interfaces.registry[0],interfaces.router.at(-1),...interfaces.settlement.slice(2)].join("\n\n")}</Code>
-    <p>Read <code>receipts(id)</code> on the registry and <code>usedCoverage(id)</code> on settlement at the same finalized block. A registry record remains after payment or expiry. Two distinct monitors must attest the same claim ID before payment. A 30-day window and 100 TestUSDT per-receipt maximum apply to the pilot.</p>
+    <p>Read <code>receipts(id)</code> and <code>usedCoverage(id)</code> at the same finalized block. The current settlement includes prior payouts. For a historical payment use <code>payout.settlement</code> to find its original events. Keep votes from each contract separate.</p>
+    <p>Two distinct monitor wallets must attest the same terms. The contract rejects both buyer and recipient wallets. It cannot detect multiple wallets controlled by one person. A 30-day window and 100 TestUSDT per-receipt maximum apply.</p>
     <p className="dc-note">A badge describes the partner review. A coverage receipt describes a routed purchase. Neither guarantees approval, safety or insurance. Monitor approvals are manual.</p>
   </>;
 }

@@ -70,12 +70,12 @@ export function validateReceipt(report,row,now) {
   check(parseUnits(report.loss,6)<=row.gross-row.premium,"The reported loss exceeds the net purchase amount.");
 }
 
-export function statement(report,origin) {
+export function statement(report,origin,settlement=pilot.usdtClaimSettlement) {
   return [
     "SafeFi | Submit a BSC Testnet incident report",
     "Site: "+origin,
     "Network: BSC Testnet (97)",
-    "Settlement: "+pilot.usdtClaimSettlement,
+    "Settlement: "+settlement,
     "Recipient: "+report.recipient,
     "Coverage: "+report.coverageId,
     "Purchase: "+report.purchaseHash,

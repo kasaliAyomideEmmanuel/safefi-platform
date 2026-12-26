@@ -6,7 +6,8 @@ import initial from "./claim-checkpoint.json" with { type: "json" };
 export const pilot = {
   purchaseCoverageRegistry: "0xD94f046eB08Fe31D4c8189f42febc8461bC44b6a",
   protectedPurchaseRouter: "0x7F5F1752f776E9387D1167064bbF35461FFAeC22",
-  usdtClaimSettlement: "0xe38444567a4697B766A38F1756820796CE687458",
+  legacySettlement: "0xe38444567a4697B766A38F1756820796CE687458",
+  usdtClaimSettlement: "0x861Cb2F6Ea3413b6fF10f5867963702DB1991982",
   testUSDC: "0xA6DD768593300d443cEd0f2d57dc534adFCE5EcE",
   testUsdt: "0xC694e7aB3c16616A30778997F17a0d77DEBbCfb7",
   partnerToken: "0x741C99E54FADc1A141E8cAa74c9c00Ecd37340dc",
@@ -22,7 +23,7 @@ export const abi = new Interface([
   "function paused() view returns(bool)",
 ]);
 const eventNames = ["PurchaseCoverageRecorded", "ClaimAttested", "ClaimPaid"];
-const addresses = [pilot.purchaseCoverageRegistry, pilot.usdtClaimSettlement];
+const addresses = [pilot.purchaseCoverageRegistry, pilot.legacySettlement, pilot.usdtClaimSettlement];
 const topics = eventNames.map(name => abi.getEvent(name).topicHash);
 const hex = n => "0x" + n.toString(16);
 const valid = (ok, msg) => { if (!ok) throw new Error(msg); };
@@ -33,7 +34,9 @@ export function groupReceipts(logs) {
   const seen = new Set();
   for (const log of [...logs].sort(byPosition)) {
     const index = topics.indexOf(log.topics[0]);
-    if (index < 0 || log.removed || getAddress(log.address) !== addresses[index === 0 ? 0 : 1]) continue;
+    if (index < 0 || log.removed) continue;
+    const source=getAddress(log.address);
+    if(index===0 ? source!==pilot.purchaseCoverageRegistry : !addresses.slice(1).includes(source))continue;
     const key = log.transactionHash + ":" + Number(log.logIndex);
     if (seen.has(key)) continue;
     seen.add(key);
@@ -55,12 +58,13 @@ export function groupReceipts(logs) {
     const row = receipts.get(e.coverageId);
     valid(row, "Claim without purchase");
     row.lastBlock = proof.block;
-    let claim = row.claims.find(x => x.id === e.claimId);
+    let claim = row.claims.find(x => x.id === e.claimId && x.settlement===source);
     if (index === 1) {
       if (!claim) {
-        claim = {id:e.claimId, approvals:[]};
+        claim = {id:e.claimId, settlement:source, approvals:[]};
         row.claims.push(claim);
       }
+      valid(source!==pilot.usdtClaimSettlement || (row.buyer!==e.monitor && row.recipient!==e.monitor),"Conflicted monitor");
       valid(!row.payout && Number(e.approvals) === claim.approvals.length+1 &&
         !claim.approvals.some(x => x.monitor === e.monitor), "Inconsistent approvals");
       claim.approvals.push({...proof,monitor:e.monitor});
@@ -68,7 +72,7 @@ export function groupReceipts(logs) {
       valid(!row.payout && claim?.approvals.length === 2 && claim.approvals[1].hash === proof.hash &&
         e.recipient === row.recipient && e.payoutToken === pilot.testUsdt && e.amount > 0n,
       "Inconsistent payout");
-      row.payout = {...proof, amount:e.amount, claimId:e.claimId};
+      row.payout = {...proof, amount:e.amount, claimId:e.claimId,settlement:source};
     }
   }
   return [...receipts.values()].sort((a,b) => b.lastBlock-a.lastBlock);
@@ -116,8 +120,7 @@ export function rpcClient(url, signal) {
 export const logEndpoint="https://bsc-testnet-rpc.publicnode.com";
 export const readEndpoint="https://bsc-testnet-dataseed.bnbchain.org";
 
-async function call(rpc, block, method, ...params) {
-  const to = method === "receiptCount" ? pilot.purchaseCoverageRegistry : pilot.usdtClaimSettlement;
+async function call(rpc, block, method, params=[], to=pilot.usdtClaimSettlement) {
   const raw=await rpc("eth_call",[{to,data:abi.encodeFunctionData(method,params)},hex(block)]);
   return abi.decodeFunctionResult(method,raw);
 }
@@ -148,7 +151,7 @@ export async function advance(snapshot, rpc, ranges=6) {
   }
   const last=through===latest ? head : await rpc("eth_getBlockByNumber",[hex(through),false]);
   const rows=groupReceipts(logs);
-  const [count]=await call(rpc,through,"receiptCount");
+  const [count]=await call(rpc,through,"receiptCount",[],pilot.purchaseCoverageRegistry);
   valid(BigInt(rows.length)===count,"Missing purchase events");
   return {block:through,hash:last.hash,time:Number(last.timestamp),logs,behind:latest-through};
 }
@@ -157,11 +160,12 @@ export async function verifyRows(rows, block, rpc) {
   valid(Number(await rpc("eth_chainId"))===97,"Wrong network");
   const [paused]=await call(rpc,block,"paused");
   for (const row of rows) {
-    const [used]=await call(rpc,block,"usedCoverage",row.id);
+    const [used]=await call(rpc,block,"usedCoverage",[row.id]);
     valid(used===Boolean(row.payout),"Incomplete settlement history");
     for (const claim of row.claims) {
-      const state=await call(rpc,block,"claims",claim.id);
-      const paid=row.payout?.claimId===claim.id;
+      valid(claim.settlement===pilot.legacySettlement||claim.settlement===pilot.usdtClaimSettlement,"Unknown settlement");
+      const state=await call(rpc,block,"claims",[claim.id],claim.settlement);
+      const paid=row.payout?.claimId===claim.id&&row.payout.settlement===claim.settlement;
       valid(state.coverageId===row.id && state.recipient===row.recipient &&
         Number(state.approvals)===claim.approvals.length && state.paid===paid &&
         (!paid || state.amount===row.payout.amount), "Claim record mismatch");

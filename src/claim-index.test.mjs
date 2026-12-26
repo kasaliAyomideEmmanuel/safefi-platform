@@ -61,6 +61,19 @@ test("different claim IDs for one purchase never pool their approvals",()=>{
   assert.equal(walletView(items,wallet,at).entries[0].status,"pending");
 });
 
+test("historical payments retain their source and votes cannot be mixed across settlements",()=>{
+  assert.equal(latest.payout.settlement,pilot.legacySettlement);
+  const fresh=logs.map((log,i)=>i?{...log,address:pilot.usdtClaimSettlement}:log);
+  assert.throws(()=>groupReceipts([logs[0],logs[1],fresh[2],fresh[3]]),/Inconsistent|Conflicted/);
+  const self={...fresh[1],topics:[...fresh[1].topics]};
+  self.topics[3]="0x"+latest.recipient.slice(2).toLowerCase().padStart(64,"0");
+  assert.throws(()=>groupReceipts([logs[0],self]),/Conflicted/);
+  const valid=fresh.map((log,i)=>i===1||i===2?{...log,topics:[...log.topics.slice(0,3),"0x"+[guardian,monitors[2]][i-1].slice(2).toLowerCase().padStart(64,"0")]}:log);
+  const [r]=groupReceipts(valid);
+  assert.equal(r.payout.settlement,pilot.usdtClaimSettlement);
+  assert.equal(r.claims[0].approvals.length,2);
+});
+
 function simulated(count=rows.length) {
   const calls=[];
   async function rpc(method,[args]=[]) {
@@ -265,6 +278,20 @@ test("self-recommendation, stale claims, damaged signatures and offline storage 
   env.reviews.setJSON=async()=>{throw Error("private data");};
   assert.equal((await change(1,"closed")).status,503);
   [...env.reports.data.values()][0].data.report.loss="1.0";
+  assert.equal((await ask("queue")).status,503);
+});
+
+test("historical signed reports remain readable, but old signatures cannot submit new reports",async()=>{
+  const {env,ask}=await setupAdmin();
+  const record=[...env.reports.data.values()][0].data;
+  assert.equal(record.settlement,pilot.usdtClaimSettlement);
+  delete record.settlement;
+  record.signature=await recipient.signMessage(statement(record.report,origin,pilot.legacySettlement));
+  assert.equal((await ask("queue")).status,200);
+  assert.equal((await ask("detail",{coverageId:openRow.id})).status,200);
+  const newer=environment();
+  assert.equal((await post({report:record.report,signature:record.signature},newer)).status,403);
+  record.settlement=pilot.usdtClaimSettlement;
   assert.equal((await ask("queue")).status,503);
 });
 
@@ -702,6 +729,8 @@ test("developer API reconciles coverage ID and purchase hash and exposes only pu
   assert.equal(body.status,"paid");assert.equal(body.chainId,97);assert.equal(body.approvals,2);
   assert.equal(body.net,"9990000");assert.equal(body.premium,"10000");assert.equal(body.payout.amount,"1000000");
   assert.equal(body.payout.transactionHash,latest.payout.hash);
+  assert.equal(body.payout.settlement,pilot.legacySettlement);
+  assert.equal(body.settlement,pilot.usdtClaimSettlement);
   assert.doesNotMatch(JSON.stringify(body),/email|report|signature|description|guidance|authorization/i);
   assert.equal((await verifyTest(latest.payout.hash)).status,404);
 });
@@ -1047,6 +1076,15 @@ test("checkout blocks an old pool, revoked recorder or missing adapter before wa
 import {summarizeFunding,readClaimFunding,readClaimReplenishment} from "./claim-funding.mjs";
 const bridgeState={paused:false,emergency:false,repaid:100n,locked:100n,inventory:500n,cash:98000000n};
 const currentReserve={claims:"0.0001",protection:"0.0005"};
+test("prior reserve backing is separate from fresh bridge inventory",()=>{
+  const s={...bridgeState,locked:0n,cash:100000000n,opening:100n,previousTotal:100n,priorLocked:100n};
+  assert.equal(summarizeFunding(currentReserve,s).cash,"100");
+  assert.equal(summarizeFunding(currentReserve,s).repaid,"0.0001");
+  assert.throws(()=>summarizeFunding(currentReserve,{...s,priorLocked:99n}));
+  assert.throws(()=>summarizeFunding(currentReserve,{...s,previousTotal:99n}));
+  assert.throws(()=>summarizeFunding({...currentReserve,claims:"0.0002"},{...s,repaid:200n}));
+  assert.equal(summarizeFunding({...currentReserve,claims:"0.0002"},{...s,repaid:200n,locked:100n}).repaid,"0.0002");
+});
 test("replenishment tracks one reserve debit and excludes separate mock inventory",()=>{
   assert.deepEqual(summarizeFunding(currentReserve,bridgeState),{
     repaid:"0.0001",available:"0.0005",inventory:"0.0005",cash:"98",status:"connected"

@@ -860,7 +860,7 @@ function VerificationCentre({ wallet, token }) {
     ["Purchase receipt registry", `${base}/address/${CONTRACTS.purchaseCoverageRegistry}`, "Stores purchase receipt data. A recorded receipt is evidence of the route, not a payout guarantee."],
     ["Mock-TestUSDT payout transaction", `${base}/tx/${MOCK_USDT_PAYOUT_TX}`, "Two pilot monitor approvals led to a 1 TestUSDT transfer to the protected-purchase recipient. This token is openly mintable and has no cash value."],
     ["Second TestUSDT payout", `${base}/tx/${SECOND_PAYOUT_TX}`, "The second pilot payment went to the purchasing wallet. That wallet also provided the second approval."],
-    ["Testnet claim settlement", `${base}/address/${CONTRACTS.usdtClaimSettlement}`, "Separate manually approved pilot contract. Testnet reports go to SafeFi for review. Only monitors can approve settlement."],
+    ["Testnet claim settlement", `${base}/address/${CONTRACTS.usdtClaimSettlement}`, "Two eligible monitor wallets must approve. The contract excludes the purchase and recipient wallets."],
     ["Protected transfer router", `${base}/address/${CONTRACTS.protectedTransferRouter}`, "A separate testnet route for protected transfers."],
   ];
   return <div style={{ animation:"fadeUp 0.4s ease" }}>
@@ -1100,7 +1100,7 @@ function ContractsTab() {
     { num:"16", name:"SafeFiPurchaseCoverageRegistry", label:"Purchase Coverage Registry", desc:"Records coverage receipts for protected purchases on BSC Testnet. Independent audit is pending.", addr:CONTRACTS.purchaseCoverageRegistry, color:"#00ff88" },
     { num:"17", name:"SafeFiProtectedPurchaseRouter", label:"Protected Purchase Router", desc:"Testnet pilot using TestUSDC and a mock DEX route; 0.10% explicit premium. No real liquidity.", addr:CONTRACTS.protectedPurchaseRouter, color:"#00d4ff" },
     { num:"18", name:"TestUSDT", label:"Mock TestUSDT", desc:"Openly mintable six-decimal test token with no monetary value. The pilot uses it for direct test payouts.", addr:CONTRACTS.testUsdt, color:"#64748b" },
-    { num:"19", name:"SafeFiUSDTClaimSettlement", label:"Mock-USDT Claim Pilot", desc:"Pre-funded testnet payout contract. Two matching approvals trigger payment to the purchase recipient. Report intake is off-chain. This pilot has no independent audit.", addr:CONTRACTS.usdtClaimSettlement, color:"#00ff88" },
+    { num:"19", name:"SafeFiBsc97ClaimSettlement", label:"Independent claim approvals", desc:"Two matching monitor votes release mock TestUSDT. Buyer and recipient addresses cannot vote. Previous payments remain final. No independent audit.", addr:CONTRACTS.usdtClaimSettlement, color:"#00ff88" },
   ];
 
   return (
