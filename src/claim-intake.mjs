@@ -10,16 +10,27 @@ export async function lookupReceipt(saved, coverageId, now) {
   const next=await advance(start,rpcClient(process.env.SAFEFI_TESTNET_LOG_RPC || logEndpoint));
   if (next.behind || !Number.isSafeInteger(next.time) || Math.abs(now-next.time)>180)
     throw new ReportError("The testnet index is catching up. Please retry in a minute.",503);
-  const row=groupReceipts(next.logs).find(r=>r.id===coverageId);
-  if(!row) throw new ReportError("No finalized purchase found. Refresh the tracker and check your receipt.",409);
+  // A queue page uses one consistent finalized block and a single event scan.
+  const batch=Array.isArray(coverageId);
+  const ids=new Set(batch?coverageId:[coverageId]);
+  const rows=groupReceipts(next.logs).filter(r=>ids.has(r.id));
+  if(!batch&&!rows.length) throw new ReportError("No finalized purchase found. Refresh the tracker and check your receipt.",409);
   let paused;
   const verify=async rpc=>{
-    const [state]=await Promise.all([verifyRows([row],next.block,rpc),verifyPurchase(row,next.block,rpc)]);
+    let state;
+    for(let i=0;i<rows.length;i+=5){
+      const chunk=rows.slice(i,i+5);
+      const checks=await Promise.all(chunk.map(async row=>{
+        const [pause]=await Promise.all([verifyRows([row],next.block,rpc),verifyPurchase(row,next.block,rpc)]);
+        return pause;
+      }));
+      state=checks[0];
+    }
     return state;
   };
   try { paused=await verify(rpcClient(readEndpoint)); }
   catch { paused=await verify(rpcClient(logEndpoint)); }
-  return {row,block:next.block,time:next.time,paused};
+  return {...(batch?{rows}:{row:rows[0]}),block:next.block,time:next.time,paused};
 }
 
 const respond=(status,body)=>Response.json(body,{status,headers:{"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"}});

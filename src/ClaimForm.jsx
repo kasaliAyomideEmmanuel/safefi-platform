@@ -118,7 +118,7 @@ export default function ClaimForm({wallet,connectWallet,connecting,getProvider,e
     } finally {setSending("");inFlight.current=false;}
   }
   const goBack=()=>onTrack(row?.purchase.hash);
-  const title=complete?"Report received":review?"Review your claim":"Submit a claim";
+  const title=row?.payout?"Claim paid":complete?"Report received":review?"Review your claim":"Submit a claim";
   return <section className="cf" aria-label="Testnet claim submission">
     <button type="button" className="cf-back" onClick={goBack} disabled={!!sending}>← Back to claims</button>
     <div className="cf-heading"><h1 ref={heading} tabIndex={-1}>{title}</h1><span>BSC Testnet</span></div>
@@ -126,7 +126,15 @@ export default function ClaimForm({wallet,connectWallet,connecting,getProvider,e
     {preview && <Status>Preview only. Reports submitted here stay outside SafeFi’s live review queue.</Status>}
     <div className="cf-grid">
       <div className="cf-card cf-main">
-        {complete ? <>
+        {row?.payout ? <>
+          <div className="cf-success" role="status">
+            <span aria-hidden="true">✓</span><h2>Paid · {amount(row.payout.amount)} TestUSDT</h2>
+            <p>{when(row.payout.time)} · This receipt has been used.</p>
+            <a href={"https://testnet.bscscan.com/tx/"+row.payout.hash} target="_blank" rel="noreferrer">View payout transaction ↗</a>
+          </div>
+          <div className="cf-actions"><button className="cf-primary" onClick={goBack}>View claim history →</button>
+            <button className="cf-secondary" onClick={()=>choose("")}>Choose another purchase</button></div>
+        </> : complete ? <>
           <div className="cf-success" role="status">
             <span aria-hidden="true">✓</span><h2>{result?.duplicate || !result?"Already submitted":"Submitted for review"}</h2>
             <p>{result?.duplicate?"Your original report is on file. No new information was saved.":"Save this reference for your records."}</p>

@@ -3,6 +3,7 @@ import { formatUnits, isHexString } from "ethers";
 import { contracts } from "./safefi-pilot.mjs";
 import { embedCode,embeds,embedStatus,frameConfig,purchaseLink,receiptMatches,site,tokenAddress } from "./embed-policy.mjs";
 import "./PartnerEmbed.css";
+import { useReceiptRefresh } from "./useReceiptRefresh.js";
 
 const amount=(n,d=6)=>formatUnits(n,d).replace(/\.0$/,"");
 const short=token=>token.slice(0,8)+"…"+token.slice(-6);
@@ -23,6 +24,7 @@ function Identity({state,token}){
 }
 function CheckReceipt({token}){
   const [key,setKey]=useState(""),[state,set]=useState({});
+  useReceiptRefresh(state.receipt,set);
   const active=useRef();
   useEffect(()=>()=>active.current?.abort(),[]);
   async function check(e){
@@ -51,7 +53,7 @@ function CheckReceipt({token}){
     }}/></label>
     <button className="se-go" disabled={state.busy}>{state.busy?"Checking…":"Check receipt"}</button>
     {state.error?<p role="alert">{state.error}</p>:state.receipt?
-      <a className="se-done" {...external} href={site+"/#developers/verify/"+state.receipt.coverageId}>Receipt matched · {resultNames[state.receipt.status]} ↗</a>:
+      <a className="se-done" {...external} href={site+"/#developers/verify/"+state.receipt.coverageId}>{state.stale?"Rechecking receipt…":"Receipt matched · "+resultNames[state.receipt.status]} ↗</a>:
       <p>Use a public ID for this token. No wallet required.</p>}
   </form>;
 }

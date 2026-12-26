@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { isHexString } from "ethers";
 import { useDashboardSession } from "./useDashboardSession.js";
-import { statuses } from "./admin-policy.mjs";
+import { statuses, mergePayments, paymentUpdate, withPayment } from "./admin-policy.mjs";
 import { pilot } from "./claim-index.mjs";
 import { isProduction, same } from "./claim-request.mjs";
 import { amountText, prepareApproval, exerciseMode, exerciseAck } from "./review-centre.mjs";
@@ -14,6 +14,16 @@ function Mark({monitor}) {
   return <svg className="rc-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     {monitor?<path d="M12 2 3 6v6q0 6 9 10 9-4 9-10V6zM8 12l3 3 5-6"/>:<path d="M3 5h18v14H3zM3 6l9 7 9-7"/>}
   </svg>;
+}
+export function PaymentRecord({paid,purchaseHash,exercise=paid.exercise}){
+  return <section className="ad-payment" role="status">
+    <strong>Paid · {amountText(paid.amount)} TestUSDT</strong>
+    <small>{time(paid.time*1000)} · BSC Testnet block {paid.block.toLocaleString()}</small>
+    <a href={explorer+"tx/"+paid.hash} target="_blank" rel="noreferrer">Payout transaction ↗<code>{paid.hash}</code></a>
+    <small>Receipt used. No further approval is possible.</small>
+    {exercise&&<small>Single-operator test. One tester controlled both monitors and the recipient.</small>}
+    <a href={"#claims/"+purchaseHash}>View both approvals and receipt →</a>
+  </section>;
 }
 export function Findings({audit,block}) {
   if(!audit)return <p className="ad-warn">Purchase checks unavailable. Reload before deciding.</p>;
@@ -74,10 +84,14 @@ export default function ReviewCentre(props){
     </>}
   </section>;
 }
-function Inbox({api,monitor,wallet,getProvider}) {
+export function Inbox({api,monitor,wallet,getProvider}) {
   const [rows,setRows]=useState(null),[focus,select]=useState(""),[refresh,reload]=useState(0);
   const [error,fail]=useState(""),[notice,notify]=useState(""),[busy,loading]=useState(false);
   const previous=useRef(null);
+  const [unavailable,setUnavailable]=useState(false);
+  function recordPayment(id,paid){
+    setRows(old=>old?.map(row=>row.coverageId===id?withPayment(row,paid):row));
+  }
   useEffect(()=>{
     let live=true,reading=false;
     async function load(force){
@@ -85,49 +99,59 @@ function Inbox({api,monitor,wallet,getProvider}) {
       reading=true;loading(true);
       try{
         const cases=new Map();
-        let offset=0;
+        let offset=0,missing=false;
         do{
           const page=await api({action:"caseQueue",offset});
           if(!live)return;
+          missing ||= !!page.unavailable;
           page.rows.forEach(r=>cases.set(r.coverageId,r));
           offset=page.next;
         }while(offset!=null);
-        const list=[...cases.values()].sort((a,b)=>b.update.at.localeCompare(a.update.at));
+        const list=mergePayments([...cases.values()],previous.current).sort((a,b)=>b.update.at.localeCompare(a.update.at));
         if(previous.current){
-          const updated=list.find(r=>previous.current.get(r.coverageId)!==r.update.at);
+          const before=new Map(previous.current.map(p=>[p.coverageId,p]));
+          const updated=list.find(r=>before.get(r.coverageId)?.update.at!==r.update.at||before.get(r.coverageId)?.status!==r.status);
           if(updated)notify(updated.reference+" · "+updated.update.text);
         }
-        previous.current=new Map(list.map(r=>[r.coverageId,r.update.at]));
-        setRows(list);fail("");
+        previous.current=list;
+        setRows(old=>mergePayments(list,old));setUnavailable(missing);fail("");
       }catch(e){if(live)fail(e.message);}
       finally{reading=false;if(live)loading(false);}
     }
     load(true);const timer=setInterval(load,30000);document.addEventListener("visibilitychange",load);
     return ()=>{live=false;clearInterval(timer);document.removeEventListener("visibilitychange",load);};
   },[refresh]);
-  const current=rows?.find(r=>r.coverageId===focus)||rows?.[0];
+  const open=rows?.filter(r=>!r.payout)||[],settled=rows?.filter(r=>r.payout)||[];
+  const current=rows?.find(r=>r.coverageId===focus)||open[0]||settled[0];
+  useEffect(()=>{if(current)select(current.coverageId);},[current?.coverageId]);
+  const entries=group=>group.map(r=><button key={r.coverageId} aria-pressed={current===r} onClick={()=>{select(r.coverageId);notify("");}}>
+    <div className="ad-row"><code>{r.reference}</code><span className={"ad-badge ad-"+r.status}>{statuses[r.status]}</span></div>
+    <strong>{r.category}</strong><small>{r.payout&&amountText(r.payout.amount)+" TestUSDT · "}{time(r.update.at)}</small></button>);
   return <>
     {notice&&<div className="rc-message" role="status">{notice}</div>}
     {error&&<div className="ad-error" role="alert">{error}</div>}
+    {unavailable&&<p className="ad-warn" role="status">Some payments could not be checked. Review stages may be out of date. Retrying automatically.</p>}
     <div className="ad-board">
       <aside className="ad-panel ad-inbox">
         <div className="ad-row"><h2>{monitor?"Assigned cases":"My reports"}</h2><button disabled={busy} onClick={()=>reload(v=>v+1)}>{busy?"Checking…":"Refresh"}</button></div>
         <small>Updates every 30 seconds while open.</small>
-        <div className="ad-cases">{rows?.map(r=><button key={r.coverageId} aria-pressed={current===r} onClick={()=>{select(r.coverageId);notify("");}}>
-          <div className="ad-row"><code>{r.reference}</code><span className={"ad-badge ad-"+r.status}>{statuses[r.status]}</span></div>
-          <strong>{r.category}</strong><small>{time(r.update.at)}</small></button>)}</div>
+        {rows&&<div className="ad-cases">
+          <small>{monitor?"Pending approvals":"Other reports"} · {open.length}</small>
+          {entries(open)}
+          {settled.length>0&&<><small>Paid · {settled.length}</small>{entries(settled)}</>}
+        </div>}
       </aside>
-      {current?<FileView key={current.coverageId} {...{api,monitor,wallet,getProvider,current,refresh,notify}} reload={()=>reload(v=>v+1)}/>:
+      {current?<FileView key={current.coverageId} {...{api,monitor,wallet,getProvider,current,refresh,notify,recordPayment}} reload={()=>reload(v=>v+1)}/>:
         <article className="ad-panel ad-empty"><Mark monitor={monitor}/><h2>{rows?monitor?"No assigned cases":"No reports for this wallet":error?"Inbox unavailable":"Checking your inbox…"}</h2>
         {rows&&<p>{monitor?"Eligible cases appear when the guardian recommends a payment.":"Submit a claim using your purchase receipt to see updates here."}</p>}
         <a href={monitor?"#claims":"#submit-claim"}>{monitor?"View public tracker":"Submit a claim"} →</a></article>}
     </div>
   </>;
 }
-function FileView({api,monitor,wallet,getProvider,current,refresh,notify,reload}){
+function FileView({api,monitor,wallet,getProvider,current,refresh,notify,reload,recordPayment}){
   const [file,display]=useState(null),[error,fail]=useState(""),[busy,lock]=useState(false);
   const [note,write]=useState(""),[link,attach]=useState(""),[confirm,check]=useState(false),[tx,setTx]=useState("");
-  const alive=useRef(false),pending=useRef(false),payment=useRef(null);
+  const alive=useRef(false),pending=useRef(false),payment=useRef(null),settled=useRef(false);
   const coverageId=current.coverageId;
   useEffect(()=>{alive.current=true;return ()=>{alive.current=false;};},[]);
   useEffect(()=>{
@@ -139,6 +163,7 @@ function FileView({api,monitor,wallet,getProvider,current,refresh,notify,reload}
         const data=await api({action:"caseRead",coverageId});
         if(!live||pending.current)return;
         const now=data.payment?.paid?.hash||"";
+        if(now)recordPayment(coverageId,data.payment.paid);
         if(now&&payment.current==="")notify(current.reference+" · TestUSDT payment confirmed.");
         payment.current=now;
         display(data);
@@ -150,7 +175,9 @@ function FileView({api,monitor,wallet,getProvider,current,refresh,notify,reload}
     document.addEventListener("visibilitychange",load);
     return ()=>{live=false;clearInterval(timer);document.removeEventListener("visibilitychange",load);};
   },[current.revision,refresh]);
-  const summary=file?.summary,proposal=file?.proposal,paid=file?.payment?.paid;
+  const summary=file?.summary,proposal=file?.proposal,paid=current.payout||file?.payment?.paid;
+  useEffect(()=>{if(paid)settled.current=true;},[paid]);
+  const updates=paid?[...(file?.updates||[]).filter(item=>item.status!=="paid"),paymentUpdate(paid)]:file?.updates;
   const mode=proposal?exerciseMode(proposal):null;
   const exercise=mode==="exercise";
   const changed=summary?.revision!==current.revision;
@@ -158,7 +185,7 @@ function FileView({api,monitor,wallet,getProvider,current,refresh,notify,reload}
   useEffect(()=>{check(false);},[revision,proposal?.approvals,mode,wallet]);
   const [mined,setMined]=useState(false);
   useEffect(()=>{
-    if(!tx)return;
+    if(!tx||paid)return;
     let live=true,timer;
     async function confirmTx(){
       try{
@@ -177,10 +204,10 @@ function FileView({api,monitor,wallet,getProvider,current,refresh,notify,reload}
     }
     confirmTx();
     return ()=>{live=false;clearTimeout(timer);};
-  },[tx]);
+  },[tx,paid?.hash]);
   async function act(event,approve=false){
     event.preventDefault();
-    if(pending.current||changed||!alive.current)return;
+    if(pending.current||changed||!alive.current||paid)return;
     pending.current=true;lock(true);fail("");
     try{
       if(approve){
@@ -190,13 +217,13 @@ function FileView({api,monitor,wallet,getProvider,current,refresh,notify,reload}
         if(!provider)throw Error("Open your wallet and reconnect.");
         const verify=async()=>{
           const {proposal:fresh}=await api({action:"casePrepare",coverageId,revision,exerciseAck:ack});
-          if(!alive.current||JSON.stringify(fresh)!==JSON.stringify(proposal))throw Error("Terms or approval count changed. Refresh the case.");
+          if(settled.current||!alive.current||JSON.stringify(fresh)!==JSON.stringify(proposal))throw Error("Terms or approval count changed. Refresh the case.");
         };
         await verify();
         const request=await prepareApproval(provider,wallet,proposal,ack);
         await verify();
         const [chain,accounts]=await Promise.all([provider.request({method:"eth_chainId"}),provider.request({method:"eth_accounts"})]);
-        if(!alive.current||Number(chain)!==97||!same(wallet,accounts?.[0]))throw Error("Wallet or network changed.");
+        if(settled.current||!alive.current||Number(chain)!==97||!same(wallet,accounts?.[0]))throw Error("Payment status, wallet or network changed.");
         const hash=await provider.request({method:"eth_sendTransaction",params:[request]});
         if(!isHexString(hash,32))throw Error("Check the wallet activity before retrying.");
         if(alive.current)setTx(hash);
@@ -211,19 +238,20 @@ function FileView({api,monitor,wallet,getProvider,current,refresh,notify,reload}
     finally{pending.current=false;if(alive.current){lock(false);check(false);}}
   }
   return <article className="ad-panel ad-detail">
-    <div className="ad-row"><code>{current.reference}</code><span className={"ad-badge ad-"+current.status}>{paid?"Paid on testnet":statuses[current.status]}</span></div>
+    <div className="ad-row"><code>{current.reference}</code><span className={"ad-badge ad-"+(paid?"paid":current.status)}>{paid?"Paid":statuses[current.status]}</span></div>
     <h2>{current.category}</h2>
-    <a href={"#claims/"+current.purchaseHash}>View purchase and payment history →</a>
+    {paid?<PaymentRecord paid={paid} purchaseHash={current.purchaseHash}/>:
+      <a href={"#claims/"+current.purchaseHash}>View purchase and payment history →</a>}
     {error&&<div className="ad-error" role="alert">{error} <button onClick={reload}>Refresh case</button></div>}
     {changed&&<p>{file?"Status changed. Refresh your inbox.":!error?"Opening case…":""}</p>}
     {!changed&&<>
-      {file.payment&&<div className="ad-facts">
+      {file.payment&&(!paid||file.payment.paid)&&<div className="ad-facts">
         <div><small>Monitor approvals</small><strong>{file.payment.approvals} / 2</strong></div>
-        <div><small>Settlement</small>{paid?<a href={explorer+"tx/"+paid.hash} target="_blank" rel="noreferrer">{amountText(paid.amount)} TestUSDT paid ↗</a>:<strong>Unpaid</strong>}</div>
+        <div><small>Settlement</small><strong>{paid?"Paid":"Unpaid"}</strong></div>
         <div><small>Coverage ends</small>{time(file.payment.end*1000)}</div><div><small>Checked at block</small>{file.payment.block.toLocaleString()}</div>
       </div>}
       {!paid&&file.blocked&&<p className="ad-warn">{file.blocked}</p>}
-      {tx&&<a href={explorer+"tx/"+tx} target="_blank" rel="noreferrer">{mined?"Approval mined":"Transaction submitted"} · Check confirmation ↗</a>}
+      {!paid&&tx&&<a href={explorer+"tx/"+tx} target="_blank" rel="noreferrer">{mined?"Approval mined":"Transaction submitted"} · Check confirmation ↗</a>}
       {monitor&&proposal&&!paid&&<>
         <h3>Guardian summary</h3><p className="ad-note">{file.brief}</p>
         <Findings audit={file.audit} block={file.payment.block}/>
@@ -247,7 +275,7 @@ function FileView({api,monitor,wallet,getProvider,current,refresh,notify,reload}
             </form>}
         </div>
       </>}
-      {!paid&&!tx&&(monitor&&proposal&&!file.blocked||!monitor&&summary.status==="evidence")&&<form onSubmit={e=>act(e)}>
+      {!paid&&!tx&&(monitor&&proposal&&!file.blocked||!monitor&&file.payment&&summary.status==="evidence")&&<form onSubmit={e=>act(e)}>
         <h3>{monitor?"Reject recommendation":"Respond to evidence request"}</h3>
         <p>{monitor?"Return this proposal to the guardian for review. Once a vote is recorded, returning the proposal stops further approvals on this site and cannot undo the vote.":summary.update.text}</p>
         <label>{monitor?"Reason for the guardian":"Your response"}<textarea value={note} onChange={e=>write(e.target.value)} required minLength={10} maxLength={800} rows={4}/></label>
@@ -256,7 +284,7 @@ function FileView({api,monitor,wallet,getProvider,current,refresh,notify,reload}
         <button disabled={busy||note.trim().length<10}>{monitor?"Reject and return":"Send evidence"}</button>
       </form>}
       <h3>Claim updates</h3>
-      <ol className="ad-history">{[...file.updates].reverse().map((entry,i)=><li key={i}><strong>{statuses[entry.status]}</strong><p>{entry.text}</p><small>{time(entry.at)}</small></li>)}</ol>
+      <ol className="ad-history">{[...updates].reverse().map((entry,i)=><li key={i}><strong>{statuses[entry.status]}</strong><p>{entry.text}</p><small>{time(entry.at)}</small></li>)}</ol>
       {file.responses?.map((r,i)=><div key={i} className="ad-note"><small>Your response · {time(r.at)}</small>{r.note}{r.link&&<a href={r.link} target="_blank" rel="noreferrer"> View evidence ↗</a>}</div>)}
     </>}
   </article>;
