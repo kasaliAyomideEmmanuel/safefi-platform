@@ -6,6 +6,7 @@ import { pilot } from "./claim-index.mjs";
 import { isProduction, same } from "./claim-request.mjs";
 import { amountText, prepareApproval, exerciseMode, exerciseAck } from "./review-centre.mjs";
 import "./ReviewCentre.css";
+import { ClaimEmail } from "./ClaimEmail.jsx";
 
 const short=a=>a.slice(0,8)+"…"+a.slice(-6);
 const time=t=>new Date(t).toLocaleString(undefined,{dateStyle:"medium",timeStyle:"short"});
@@ -72,7 +73,7 @@ export default function ReviewCentre(props){
           ["Make a decision","Return a disputed case to the guardian or approve the exact terms in your wallet."],
           ["Confirm settlement","The second matching approval releases mock TestUSDT. Each monitor signs separately."]
         ]:[
-          ["Follow your report","Your reference and review history are visible after sign-in."],
+          ["Follow your report","Choose a claim to see its history, set up optional email alerts or request a paid receipt."],
           ["Respond privately","If the guardian requests evidence, reply here with details and an optional transaction link."],
           ["Check the outcome","A review is separate from a payout. Confirm payment in the public tracker."]
         ]).map(([label,desc],i)=><div className="rc-step" key={label}><b>0{i+1}</b><div><strong>{label}</strong><p>{desc}</p></div></div>)}
@@ -242,6 +243,7 @@ function FileView({api,monitor,wallet,getProvider,current,refresh,notify,reload,
     <h2>{current.category}</h2>
     {paid?<PaymentRecord paid={paid} purchaseHash={current.purchaseHash}/>:
       <a href={"#claims/"+current.purchaseHash}>View purchase and payment history →</a>}
+    {!monitor&&<ClaimEmail key={coverageId} api={api} coverageId={coverageId} paid={!!paid}/>}
     {error&&<div className="ad-error" role="alert">{error} <button onClick={reload}>Refresh case</button></div>}
     {changed&&<p>{file?"Status changed. Refresh your inbox.":!error?"Opening case…":""}</p>}
     {!changed&&<>

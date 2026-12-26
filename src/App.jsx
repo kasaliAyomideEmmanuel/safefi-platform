@@ -9,6 +9,7 @@ import PartnerDashboard from "./PartnerDashboard.jsx";
 import DeveloperCentre, { CoverageLookup } from "./DeveloperCentre.jsx";
 import AdminDashboard from "./AdminDashboard.jsx";
 import ReviewCentre from "./ReviewCentre.jsx";
+import { StopClaimEmail } from "./ClaimEmail.jsx";
 import { pilot, walletView } from "./claim-index.mjs";
 import { amountText } from "./review-centre.mjs";
 import { PartnerDirectory, PartnerForm, usePartnerGate } from "./PartnerPublic.jsx";
@@ -307,6 +308,7 @@ function isDisconnected() {
 
 export default function SafeFiApp() {
   const readPage = () => {
+    if(window.location.hash.startsWith("#stop-claim-email"))return {tab:"stop-email",purchase:window.location.hash};
     if(window.location.hash==="#admin/monitors")return {tab:"monitor"};
     if(window.location.hash==="#claims/inbox")return {tab:"claimant"};
     if (["#admin","#admin/partners"].includes(window.location.hash)) return {tab:"admin"};
@@ -578,6 +580,7 @@ export default function SafeFiApp() {
         {tab==="verify"    && <VerificationCentre wallet={wallet} token={purchase} />}
         {tab==="recovery"  && <RecoveryCentre onTrack={()=>goTo("claims")} onReport={()=>goTo("submit-claim")} />}
         {tab==="notices"   && <NotificationsCentre items={noticeLog} />}
+        {tab==="stop-email" && <StopClaimEmail key={purchase} link={purchase}/>}
         {tab==="developers" && <DeveloperCentre key={section||"start"} section={section} lookup={purchase}/>}
         {tab==="partner" && <>
           <nav className="pm-nav pd-nav" aria-label="Partner sections">
@@ -908,7 +911,7 @@ function RecoveryCentre({ onTrack, onReport }) {
 function NotificationsCentre({ items }) {
   return <div style={{ animation:"fadeUp 0.4s ease" }}>
     <h1 style={{ fontSize:30, color:"#f1f5f9", marginBottom:8 }}>Notifications</h1>
-    <a className="rc-inbox-link" href="#claims/inbox">My claim updates · Sign in to see decisions and evidence requests →</a>
+    <a className="rc-inbox-link" href="#claims/inbox">My claim updates · Manage email alerts and payment receipts →</a>
     <p style={{ color:"#94a3b8", lineHeight:1.7, marginBottom:22 }}>Recent messages from this browser are saved on this device. These are interface notices, not on-chain alerts or a monitored incident feed.</p>
     {items.length === 0 ? <Card accent="#00d4ff"><p style={{ color:"#94a3b8" }}>No notifications yet.</p></Card> : items.map((item, index) => <div key={`${item.at}-${index}`} style={{ background:"#0f172a", border:`1px solid ${item.color}33`, borderRadius:12, padding:16, marginBottom:10 }}><div style={{ color:item.color, fontSize:13, marginBottom:6 }}>{item.msg}</div><time style={{ color:"#64748b", fontSize:11 }}>{new Date(item.at).toLocaleString()}</time></div>)}
   </div>;

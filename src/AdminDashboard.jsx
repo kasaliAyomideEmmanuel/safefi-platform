@@ -235,7 +235,7 @@ function CasePanel({item,api,update,remember,busy,synced,receipt,offline,paused}
     </div>}
     {!paid&&<form onSubmit={save}>
       <h3>Record review</h3>
-      <p>The claimant sees status changes and evidence requests. Private notes stay with the guardian. Saving a review sends no payment.</p>
+      <p>Claimants see status changes in their inbox and can opt into email alerts. Private notes stay with the guardian. Saving a review sends no payment.</p>
       {approvals>0&&!receipt?.payout&&<p className="ad-warn">One approval is already on-chain. Reopening or closing stops further approvals on this site. You cannot replace the proposal or revoke that vote.</p>}
       <label>Next step<select value={to} onChange={e=>{setTo(e.target.value);setNotice("");setProblem("");}} disabled={saving}>
         <option value={from}>Add a note · {statuses[from]}</option>

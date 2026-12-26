@@ -47,7 +47,7 @@ export function caseAccount(role,wallet,roster=monitors){
 }
 export function caseMessage(origin,identity,nonce,issued){
   return [new URL(origin).host+" wants you to sign in with your Ethereum account:",identity.wallet,
-    identity.role==="monitor"?"Review assigned SafeFi claims and return cases for review. On-chain approvals require separate wallet transactions.":"Read your SafeFi claim updates and respond to evidence requests.",
+    identity.role==="monitor"?"Review assigned SafeFi claims and return cases for review. On-chain approvals require separate wallet transactions.":"Read your SafeFi claims, respond to evidence requests and manage optional email alerts.",
     "Role: "+identity.role,"Site: "+origin,"Network: BSC Testnet (97)","Nonce: "+nonce,
     "Issued: "+new Date(issued*1000).toISOString(),"Session: 15 minutes. Signing in cannot transfer tokens."].join("\n");
 }

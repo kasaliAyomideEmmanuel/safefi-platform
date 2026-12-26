@@ -3,6 +3,15 @@
 .rc-links a:hover,.rc-inbox-link:hover{text-decoration:underline}
 .rc-inbox-link{padding:16px;background:#102639;border:1px solid #27495e;border-radius:12px}
 .rc .pm-nav{margin-bottom:28px}
+.rc-email{margin:18px 0;border:1px solid #325369;border-radius:12px;background:#0c1e30;overflow:hidden}
+.rc .rc-email .rc-email-head{display:flex;width:100%;align-items:center;justify-content:space-between;gap:10px;padding:15px 16px;background:transparent;border:0;color:#85f7db;font-weight:650;text-align:left}
+.rc .rc-email-head:focus-visible{outline-offset:-4px}
+.rc-email-body{display:grid;gap:12px;padding:0 16px 16px;overflow-wrap:anywhere}
+.rc-email-body>*{min-width:0}
+.rc .rc-email form{margin:0;padding:0;border:0}
+.rc .rc-email p,.rc .rc-email small{margin:0;line-height:1.55}
+.rc .rc-email .ad-inline{flex-wrap:wrap}
+.rc .rc-email .rc-choice{display:flex;align-items:flex-start;gap:10px;font-weight:400;line-height:1.55}
 .rc-entry{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:clamp(24px,5vw,72px);align-items:center;max-width:1024px;margin:clamp(22px,5vw,68px) auto}
 .rc-gate{display:grid;gap:17px;padding:clamp(20px,3.5vw,44px);background:radial-gradient(ellipse at 0 0,#13394180,transparent 72%),#101c2f}
 .rc-gate .ad-kicker{margin:6px 0 -8px}.rc-gate p{font-size:16px;line-height:1.6}.rc-gate small{font-size:13px}

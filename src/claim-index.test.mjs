@@ -1220,3 +1220,120 @@ test("no replenishment claim before deployment or with missing or unrelated code
   await assert.rejects(readClaimFunding(mock("0x","0x38"),16,currentReserve));
   await assert.rejects(readClaimReplenishment(mock("0xabcd"),16));
 });
+
+import {dispatchAlerts,zohoSender} from "./claim-email.mjs";
+import {readCase as fullCase} from "./admin-service.mjs";
+
+const mailbox="tester+alerts@example.com";
+async function emailPilot(){
+  const ctx=await readyCase(),{env,self}=ctx,messages=[];
+  env.contacts=memoryStore();
+  env.sendMail=async message=>{messages.push(message);};
+  const request=(action,extra={})=>self(action,{...caseId,...extra});
+  const start=()=>request("emailStart",{email:mailbox,consent:true});
+  const verify=()=>request("emailVerify",{email:mailbox,code:messages[0].text.match(/\b\d{6}\b/)[0]});
+  const tick=()=>dispatchAlerts({...env,read:key=>fullCase(key,env,true)});
+  const enable=async()=>{assert.equal((await start()).status,200);assert.equal((await verify()).status,200);};
+  const pay=()=>{env.lookup=lookupCase(settledCase(ctx.m1,ctx.m2));};
+  return {...ctx,request,messages,start,verify,tick,enable,pay};
+}
+test("alerts require claimant authentication, ownership, consent, service availability and a matching mailbox code",async()=>{
+  const {env,ask,call,send,request,messages,start,verify,tick}=await emailPilot();
+  const stranger=await signIntoCases(send,"claimant",Wallet.createRandom());
+  for(const [who,expected] of [[send,401],[ask,401],[call,403],[stranger,404]]){
+    assert.equal((await who("emailStart",{...caseId,email:mailbox,consent:true})).status,expected);
+  }
+  assert.equal((await request("emailStart",{email:mailbox})).status,400);
+  assert.equal((await request("emailStart",{email:mailbox+"\r\nBcc: a@example.com",consent:true})).status,400);
+  const sender=env.sendMail;env.sendMail=null;
+  assert.equal((await start()).status,503);
+  assert.equal((await (await request("emailStatus")).json()).configured,false);
+  env.sendMail=sender;
+  assert.equal((await start()).status,200);
+  assert.equal((await start()).status,429);
+  const code=messages[0].text.match(/\b\d{6}\b/)[0];
+  assert.doesNotMatch(messages[0].text,/SF97-|TestUSDT|review reason|transfer failed|0x/i);
+  const pending=await env.contacts.get("case-"+openRow.id);
+  assert(!JSON.stringify(pending).includes(mailbox));assert(!pending.code);
+  await tick();assert.equal(messages.length,1);
+  assert.equal((await request("emailVerify",{code,email:"other@example.com"})).status,400);
+  assert.equal((await verify()).status,200);assert.equal((await verify()).status,400);
+  const settings=await (await request("emailStatus")).json();
+  assert.equal(settings.state,"on");assert(!JSON.stringify(settings).includes(mailbox));
+  for(const response of [await ask("detail",caseId),await call("caseRead",caseId),await request("caseRead")])
+    assert(!(await response.text()).includes(mailbox));
+});
+test("verification expires and five failed codes invalidate a challenge",async()=>{
+  const {request,start,verify,env}=await emailPilot();
+  await start();env.now+=601;assert.equal((await verify()).status,400);
+  await start();
+  for(let i=0;i<5;i++)assert.equal((await request("emailVerify",{email:mailbox,code:"000000"})).status,400);
+  assert.equal((await (await request("emailStatus")).json()).state,"off");
+});
+test("delivery follows the public status feed, skips notes, groups rapid changes and never quotes private details",async()=>{
+  const {messages,enable,tick,call,change}=await emailPilot();
+  await enable();await Promise.all([tick(),tick()]);await tick();
+  assert.equal(messages.length,2);assert.match(messages[1].subject,/Ready for monitors/);
+  assert.equal((await change(4,"ready")).status,200);await tick();assert.equal(messages.length,2);
+  assert.equal((await call("caseReturn",{...caseId,revision:5,note:"Internal check of sensitive facts."})).status,200);
+  await tick();assert.match(messages.at(-1).subject,/In review/);
+  await change(6,"evidence");await change(7,"review");await change(8,"closed");
+  await tick();assert.equal(messages.length,4);assert.match(messages.at(-1).text,/Needs evidence[\s\S]*In review[\s\S]*Closed/);
+  assert.doesNotMatch(JSON.stringify(messages),/sensitive facts|test-only|mock purchase|review reason|follow-up transfer|signature/i);
+  assert.equal(new Set(messages.map(m=>m.key)).size,messages.length);
+});
+test("paid email requires a matching fresh finalized record, is sent once and forgets the address",async()=>{
+  const {env,tick,enable,messages,pay,request,m1,m2}=await emailPilot();
+  await enable();await tick();
+  const row=settledCase(m1,m2);
+  env.lookup=lookupCase({...row,payout:null,claims:[{...row.claims[0],approvals:row.claims[0].approvals.slice(0,1)}]});
+  await tick();assert.match(messages.at(-1).subject,/One approval/);assert.doesNotMatch(messages.at(-1).text,/TestUSDT paid/);
+  env.lookup=lookupCase({...row,recipient:m1.address});
+  await assert.rejects(tick());
+  env.lookup=async()=>({time:at-200,block:checkpoint.block,rows:[row]});await assert.rejects(tick());
+  assert.equal(messages.length,3);
+  pay();await Promise.all([tick(),tick()]);await tick();
+  assert.equal(messages.length,4);assert.match(messages[3].subject,/Paid/);
+  assert(messages[3].text.includes("1.1 TestUSDT paid"));assert(messages[3].text.includes(row.payout.hash));
+  assert.equal((await (await request("emailStatus")).json()).state,"done");
+  assert(!JSON.stringify([...env.contacts.data]).includes(mailbox));
+});
+test("opt out by link or wallet stops delivery and old links cannot affect new subscriptions",async()=>{
+  const {env,send,request,enable,messages,tick,pay,start}=await emailPilot();
+  await enable();await tick();
+  const stop=messages.at(-1).text.split("/").at(-1);
+  assert.equal((await send("emailStopLink",{...caseId,stop})).status,200);
+  assert.equal((await (await request("emailStatus")).json()).state,"off");
+  env.now+=65;await start();
+  const code=messages.at(-1).text.match(/\b\d{6}\b/)[0];
+  assert.equal((await request("emailVerify",{email:mailbox,code})).status,200);
+  await send("emailStopLink",{...caseId,stop});
+  assert.equal((await (await request("emailStatus")).json()).state,"on");
+  await request("emailOff");pay();await tick();assert.equal(messages.length,3);
+});
+test("a temporary mail failure is retried with the same provider key without changing claim history",async()=>{
+  const {env,enable,tick,pay,messages}=await emailPilot();
+  pay();await enable();const history=JSON.stringify([...env.reviews.data]);
+  const sender=env.sendMail;let failed;
+  env.sendMail=async m=>{failed=m.key;throw Error("provider unavailable");};
+  await assert.rejects(tick());env.sendMail=sender;await tick();assert.equal(messages.length,1);
+  env.now+=125;await tick();await tick();assert.equal(messages.length,2);
+  assert.equal(messages[1].key,failed);assert.match(messages[1].subject,/Paid/);
+  assert.equal(JSON.stringify([...env.reviews.data]),history);
+});
+test("Zoho accepts only the fixed sender, text-only emails, and documented success or duplicate responses",async()=>{
+  let status=201,result={data:[{code:"EM_104"}]};
+  const send=zohoSender("Zoho-enczapikey fake",async (url,opts)=>{
+    assert.equal(url,"https://cpaas.zoho.com/v1.1/email");
+    assert.equal(opts.headers.Authorization,"Zoho-enczapikey fake");assert.equal(opts.redirect,"error");
+    const body=JSON.parse(opts.body);
+    assert.equal(body.from.address,"founder@safefi.net");assert.equal(body.track_opens,false);assert.equal(body.track_clicks,false);
+    assert.equal(body.to[0].email_address.address,mailbox);assert.equal(body.idempotency_key,"example");
+    assert(!body.htmlbody);return Response.json(result,{status});
+  });
+  const m={to:mailbox,key:"example",text:"Plain text",subject:"Claim"};
+  await send(m);
+  result={error:{code:"TM_7001",details:[{code:"SM_158"}]}};status=400;await send(m);
+  status=500;await assert.rejects(send(m));status=201;await assert.rejects(send(m));
+  assert.equal(zohoSender(""),null);
+});
