@@ -92,7 +92,7 @@ export function useTracker() {
         catch { paused=await verifyRows(rows,next.block,rpcClient(logEndpoint,signal)); }
         if (signal.aborted) return;
         snapshot=next;
-        setData({rows,paused,block:next.block,time:next.time,behind:next.behind});
+        setData(old=>old&&old.block>next.block?old:{rows,paused,block:next.block,time:next.time,behind:next.behind});
         setError(false);
       } catch {
         if (signal.aborted) return;
@@ -176,6 +176,7 @@ function Receipt({row,expanded,toggle,onReport,block}) {
           {status==="expired" && claims.length>0 && <p>The pilot window closed before payment.</p>}
         </div>
       </div>
+      {payout&&<CopyId label="Payout transaction" value={payout.hash}/>}
       {row.purchase.hash===bridgePurchase && <div className="cf-receipt"><strong>Pool upgrade simulation · Mock assets</strong>
         {payout && <TrialFunding row={row} block={block}/>}</div>}
       <CopyId label="Coverage ID" value={row.id}/>

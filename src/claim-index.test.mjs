@@ -166,7 +166,7 @@ test("wrong wallet, edited evidence, replay on another domain and expired signat
 });
 
 import { handleAdmin } from "./admin-service.mjs";
-import { guardian, handoff, sessionTTL, signInMessage } from "./admin-policy.mjs";
+import { guardian, handoff, sessionTTL, signInMessage, paymentFor, mergePayments, withPayment } from "./admin-policy.mjs";
 function memoryStore() {
   const data=new Map();
   return {
@@ -183,7 +183,7 @@ function memoryStore() {
 }
 async function setupAdmin(wallet=Wallet.createRandom()) {
   const env={origin,now:at,admin:wallet.address,sessions:memoryStore(),reports:memoryStore(),reviews:memoryStore(),
-    lookup:async()=>({row:openRow,time:at,block:checkpoint.block,paused:false})};
+    lookup:async()=>({row:openRow,rows:[openRow],time:at,block:checkpoint.block,paused:false})};
   assert.equal((await post(await signed(),{...env,store:env.reports})).status,201);
   const send=(action,fields={},token="",cookie="",source=origin)=>handleAdmin(new Request(origin+"/.netlify/functions/claim-admin",
     {method:"POST",headers:{origin:source,"Content-Type":"application/json",authorization:"Bearer "+token,cookie},
@@ -269,12 +269,13 @@ test("self-recommendation, stale claims, damaged signatures and offline storage 
   assert.equal((await own.change(1,"ready",{amount:"1"})).status,403);
   const {env,ask,change}=await setupAdmin();
   await change(0,"review");
-  env.lookup=async()=>({row:openRow,time:at,paused:true});
+  env.lookup=async()=>({row:openRow,time:at,block:checkpoint.block,paused:true});
   assert.equal((await change(1,"ready",{amount:"1"})).status,409);
   for (const mod of [{payout:{}},{claims:[{}]},{purchase:{...openRow.purchase,time:at-windowSeconds-5}}]){
-    env.lookup=async()=>({row:{...openRow,...mod},time:at,paused:false});
+    env.lookup=async()=>({row:{...openRow,...mod},time:at,block:checkpoint.block,paused:false});
     assert.equal((await change(1,"ready",{amount:"1"})).status,409);
   }
+  env.lookup=async()=>({row:openRow,time:at,block:checkpoint.block,paused:false});
   env.reviews.setJSON=async()=>{throw Error("private data");};
   assert.equal((await change(1,"closed")).status,503);
   [...env.reports.data.values()][0].data.report.loss="1.0";
@@ -382,6 +383,85 @@ async function readyCase(){
   assert.equal((await auth.change(3,"ready",{amount:"1.1"})).status,200);
   return {...auth,self,m1,m2,call:await signIntoCases(auth.send,"monitor",m1)};
 }
+function settledCase(m1,m2){
+  const payout={...latest.payout,amount:1100000n,time:at,block:checkpoint.block,settlement:pilot.usdtClaimSettlement,
+    claimId:handoff(details,"1.1").claimId};
+  const approvals=[{monitor:m1.address,hash:logs[1].transactionHash},{monitor:m2.address,hash:payout.hash}];
+  return {...openRow,payout,claims:[{id:payout.claimId,settlement:payout.settlement,approvals}]};
+}
+function lookupCase(row){
+  return async id=>({...(Array.isArray(id)?{rows:[row]}:{row}),time:at,block:checkpoint.block,paused:false});
+}
+test("finalized settlement supersedes the review in every authorized list and detail without rewriting history",async()=>{
+  const {env,call,self,ask,send,change,m1,m2}=await readyCase();
+  const second=await signIntoCases(send,"monitor",m2);
+  const stranger=await signIntoCases(send,"claimant",Wallet.createRandom());
+  const prior=JSON.stringify([...env.reviews.data]);
+  const row=settledCase(m1,m2);
+  env.lookup=lookupCase({...row,payout:null,claims:[{...row.claims[0],approvals:row.claims[0].approvals.slice(0,1)}]});
+  const open=(await (await second("caseQueue")).json()).rows[0];
+  assert.equal(open.status,"ready");
+  const one=await (await second("caseRead",caseId)).json();
+  assert.equal(one.payment.approvals,1);assert.equal(one.payment.paid,null);
+  env.lookup=lookupCase(row);
+  for(const [api,list,read] of [[ask,"queue","detail"],[self,"caseQueue","caseRead"],[call,"caseQueue","caseRead"],[second,"caseQueue","caseRead"]]){
+    const [entry]=(await (await api(list)).json()).rows;
+    const file=await (await api(read,caseId)).json();
+    assert.equal(entry.status,"paid");assert.equal(file.summary.status,"paid");
+    assert.equal(entry.payout.hash,row.payout.hash);assert.equal(entry.payout.amount,"1100000");
+    assert.equal(entry.revision,4);assert.deepEqual(entry.payout,file.summary.payout);
+    assert.equal(file.proposal,undefined);
+    if(read==="caseRead"){
+      assert.equal(entry.recipient,undefined);
+      assert.equal(file.payment.approvals,2);
+      assert.equal(file.updates.filter(u=>u.status==="paid").length,1);
+      assert.deepEqual(file.updates.at(-1),entry.update);
+      assert.doesNotMatch(JSON.stringify(file),/monitor summary|review reason|mock purchase|signature/);
+      assert.equal(mergePayments([open],[entry])[0].status,"paid");
+    }else assert.equal(file.history.at(-1).to,"ready");
+  }
+  assert.deepEqual((await (await stranger("caseQueue")).json()).rows,[]);
+  assert.equal((await stranger("caseRead",caseId)).status,404);
+  assert.equal((await change(4,"review")).status,409);
+  assert.equal((await change(4,"ready")).status,409);
+  for(const action of ["caseReturn","casePrepare"])assert.equal((await call(action,{...caseId,revision:4,note:"Return for more evidence."})).status,409);
+  assert.equal(JSON.stringify([...env.reviews.data]),prior);
+});
+test("a payment during evidence collection blocks replies and cannot be set manually",async()=>{
+  const {env,ask,change,send}=await setupAdmin();
+  assert.equal((await change(0,"paid")).status,400);
+  await change(0,"review");await change(1,"evidence");
+  const self=await signIntoCases(send,"claimant",recipient);
+  env.lookup=lookupCase(settledCase(Wallet.createRandom(),Wallet.createRandom()));
+  assert.equal((await self("caseReply",{...caseId,revision:2,note:"Late evidence from claimant."})).status,409);
+  assert.equal((await (await ask("queue")).json()).rows[0].status,"paid");
+  assert.equal((await (await self("caseRead",caseId)).json()).summary.status,"paid");
+});
+test("lists reject mismatches, lagging data, missing payment events and incomplete confirmations",async()=>{
+  const {env,call,m1,m2}=await readyCase(),row=settledCase(m1,m2);
+  for(const bad of [{recipient:other},{id:latest.id},{claims:[]},{purchase:latest.purchase},
+    {payout:{...row.payout,block:checkpoint.block+1}},{payout:{...row.payout,hash:openRow.purchase.hash}}]){
+    env.lookup=lookupCase({...row,...bad});
+    const q=await (await call("caseQueue")).json();
+    assert.equal(q.unavailable,true);assert.equal(q.rows[0].payout,undefined);
+  }
+  env.lookup=async()=>({rows:[row],time:at-181,block:checkpoint.block});
+  assert.equal((await (await call("caseQueue")).json()).unavailable,true);
+  env.lookup=lookupCase({...row,payout:null});
+  assert.equal((await (await call("caseQueue")).json()).rows[0].status,"ready");
+  env.lookup=async()=>{throw Error("offline");};
+  assert.equal((await (await call("caseQueue")).json()).unavailable,true);
+  assert.equal((await (await call("caseRead",caseId)).json()).proposal,undefined);
+});
+test("legacy payouts are final, distinct receipts remain separate and polling never duplicates the payment",()=>{
+  const report={coverageId:latest.id,purchaseHash:latest.purchase.hash,recipient:latest.recipient,status:"review"};
+  const paid=withPayment(report,paymentFor(report,latest,checkpoint.block));
+  assert.equal(paid.payout.settlement,pilot.legacySettlement);
+  assert.equal(paid.status,"paid");assert.equal(report.status,"review");
+  assert.deepEqual(mergePayments([report,details],[paid]),[paid,details]);
+  assert.deepEqual(mergePayments([paid],[paid]),[paid]);
+  assert.equal(mergePayments([{...report,purchaseHash:details.purchaseHash}],[paid])[0].status,"review");
+});
 test("assigned monitor access excludes recipient, isolates summaries and invalidates returned proposals",async()=>{
   const {env,ask,send,self,call}=await readyCase();
   const owner=await signIntoCases(send,"monitor",recipient);

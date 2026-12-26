@@ -3,7 +3,7 @@ import { pilot } from "./claim-index.mjs";
 import { applicantView, partnerAdmin } from "./partner-service.mjs";
 import { portalIdentity, portalMessage } from "./portal-policy.mjs";
 import { isHexString, verifyMessage } from "ethers";
-import { challengeTTL, guardian, handoff, moves, recommendation, sessionTTL, signInMessage, statuses } from "./admin-policy.mjs";
+import { challengeTTL, guardian, handoff, moves, recommendation, sessionTTL, signInMessage, paymentFor, paymentUpdate, withPayment } from "./admin-policy.mjs";
 import { caseAccount, caseMessage, investigate, monitors, questions, exerciseReceipt, exerciseMode, acceptsReview } from "./review-centre.mjs";
 import { normalize, reference, same, statement, validateReceipt } from "./claim-request.mjs";
 
@@ -73,10 +73,32 @@ async function readCase(key,{reports,reviews},full=false) {
   const history=stored?.data.history ?? [];
   if(!Array.isArray(history) || (stored && !stored.etag)) throw Error("Invalid history");
   const status=history.at(-1)?.to || "received";
-  if(!Object.hasOwn(statuses,status)) throw Error("Invalid state");
+  if(!Object.hasOwn(moves,status)) throw Error("Invalid state");
   const {recipient,category,loss,purchaseHash,coverageId}=checked;
   const summary={reference:ref,receivedAt,recipient,category,loss,purchaseHash,coverageId,status,revision:history.length};
   return full ? {summary,report:checked,history,etag:stored?.etag} : summary;
+}
+
+function fresh(found,now){
+  return Number.isSafeInteger(found.block)&&Number.isSafeInteger(found.time)&&Math.abs(now-found.time)<=180;
+}
+function verifiedPayout(summary,row,block){
+  const paid=paymentFor(summary,row,block);
+  return paid&&{...paid,exercise:exerciseReceipt(row)};
+}
+async function payments(env,rows){
+  if(!rows.length)return {rows};
+  try{
+    const found=await env.lookup(rows.map(r=>r.coverageId),env.now);
+    if(!fresh(found,env.now))throw Error("Stale index");
+    const receipts=new Map(found.rows.map(row=>[row.id,row]));
+    let unavailable=false;
+    const result=rows.map(summary=>{
+      try{return withPayment(summary,verifiedPayout(summary,receipts.get(summary.coverageId),found.block));}
+      catch{unavailable=true;return summary;}
+    });
+    return {rows:result,unavailable,block:found.block};
+  }catch{return {rows,unavailable:true};}
 }
 
 async function queue(env,body) {
@@ -89,7 +111,7 @@ async function queue(env,body) {
     const group=await Promise.all(page.slice(i,i+6).map(key=>readCase(key,env)));
     rows.push(...group.filter(Boolean));
   }
-  return reply(200,{rows,total:keys.length,next:offset+page.length<keys.length?offset+page.length:null});
+  return reply(200,{...await payments(env,rows),total:keys.length,next:offset+page.length<keys.length?offset+page.length:null});
 }
 
 async function review(body,env) {
@@ -99,12 +121,14 @@ async function review(body,env) {
   if(!current) return fail(404,"Report not found.");
   const {summary,report,history,etag}=current;
   if(action==="detail") {
-    let analysis=null;
+    let analysis=null,payout=null;
     try {
       const found=await env.lookup(coverageId,env.now);
+      if(!fresh(found,env.now))throw Error("Stale index");
+      payout=verifiedPayout(summary,found.row,found.block);
       analysis={...investigate(report,found.row,Math.max(env.now,found.time),history,env.monitors),block:found.block};
     } catch { /* Keep notes available while the index catches up. */ }
-    return reply(200,{summary,report,history,analysis});
+    return reply(200,{summary:withPayment(summary,payout),report,history,analysis});
   }
   if(revision!==history.length) return conflict();
   const from=summary.status;
@@ -112,6 +136,10 @@ async function review(body,env) {
   if(typeof note!=="string" || note.trim().length<5 || note.length>800 ||
     /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]|\b(?:0x)?[a-f0-9]{64}\b|(?:private key|seed phrase|password)\s*(?:is|[:=])/i.test(note))
     return fail(400,"Write a reason in 5 to 800 characters. Leave out secrets and long hexadecimal values.");
+  if(to==="ready"&&from!=="ready"&&same(env.admin,report.recipient))return fail(403,"You cannot recommend your own claim.");
+  const found=await env.lookup(coverageId,env.now);
+  if(!fresh(found,env.now)||found.row?.payout)return fail(409,"Review unavailable. Check the finalized payment record.");
+  paymentFor(summary,found.row,found.block);
   let amount=null,block=null,assignment={};
   if(to==="evidence" && from!=="evidence"){
     const question=body.question??"incident";
@@ -126,8 +154,6 @@ async function review(body,env) {
   } else if(to==="ready") {
     // A private recommendation cannot authorize a transaction. Recheck
     // live settlement state before making a monitor handoff available.
-    if(same(env.admin,report.recipient)) return fail(403,"You cannot recommend your own claim.");
-    const found=await env.lookup(coverageId,env.now);
     if(found.paused!==false) return fail(409,"Settlement is paused or unavailable. Check the contract status.");
     try {validateReceipt(report,found.row,Math.max(env.now,found.time));}
     catch {return fail(409,"Receipt is no longer open for a recommendation. Check the on-chain record.");}
@@ -185,9 +211,11 @@ async function caseOperation(body,env,user){
     const rows=[],page=keys.slice(offset,offset+40);
     for(let n=0;n<page.length;n+=6){
       const records=await Promise.all(page.slice(n,n+6).map(key=>readCase(key,env,true)));
-      for(const r of records)if(r&&visibleTo(r,user))rows.push(caseSummary(r));
+      for(const r of records)if(r&&visibleTo(r,user))rows.push({...caseSummary(r),recipient:r.summary.recipient});
     }
-    return reply(200,{rows,next:offset+page.length<keys.length?offset+page.length:null});
+    const pageState=await payments(env,rows);
+    return reply(200,{...pageState,rows:pageState.rows.map(({recipient,...entry})=>entry),
+      next:offset+page.length<keys.length?offset+page.length:null});
   }
   if(!isHexString(coverageId,32)||coverageId!==coverageId.toLowerCase())return fail(400,"Invalid receipt.");
   const key=reportKey(coverageId),record=await readCase(key,env,true);
@@ -204,10 +232,10 @@ async function caseOperation(body,env,user){
       if(typeof body.link!=="string"||!/^https:\/\/testnet\.bscscan\.com\/tx\/0x[0-9a-fA-F]{64}$/.test(body.link))return fail(400,"Use a BscScan testnet transaction link.");
       link=body.link;
     }
-    if(monitor){
-      const {row}=await env.lookup(coverageId,env.now);
-      if(row.payout||same(row.buyer,user.wallet)||same(row.recipient,user.wallet))return fail(409,"Check the updated receipt.");
-    }
+    const found=await env.lookup(coverageId,env.now);
+    const {row}=found;
+    if(!fresh(found,env.now)||row.payout||monitor&&(same(row.buyer,user.wallet)||same(row.recipient,user.wallet)))return fail(409,"Check the updated receipt.");
+    paymentFor(summary,row,found.block);
     const entry={kind:monitor?"return":"response",actor:user.wallet,from:summary.status,to:"review",
       at:new Date(env.now*1000).toISOString(),note,link};
     const saved=await env.reviews.setJSON(key,{history:[...history,entry]},{onlyIfMatch:etag});
@@ -224,10 +252,17 @@ async function caseOperation(body,env,user){
   }
   const {row,time,block,paused}=found;
   const audit=investigate(report,row,Math.max(time,env.now),history,env.monitors);
-  if(!audit.buyer||!Number.isSafeInteger(block)||!Number.isSafeInteger(time)||Math.abs(env.now-time)>180)
+  if(!audit.buyer||!fresh(found,env.now))
     return fail(409,"Receipt changed or verification is stale.");
+  if(action==="casePrepare"&&row.payout)return fail(409,"This receipt has already been paid.");
+  const paid=verifiedPayout(summary,row,block);
   result.payment={block,at:time,approvals:row.claims.reduce((n,c)=>Math.max(n,c.approvals.length),0),
-    paid:row.payout?{hash:row.payout.hash,amount:row.payout.amount.toString()}:null,end:audit.end};
+    paid,end:audit.end};
+  if(paid){
+    result.summary=withPayment(result.summary,paid);
+    result.updates.push(paymentUpdate(paid));
+    return reply(200,result);
+  }
   if(!monitor)return reply(200,result);
   if(!same(row.buyer,last.buyer)||!audit.assigned.some(m=>same(m,user.wallet))||
     !audit.assigned.every(m=>last.assigned.some(prev=>same(prev,m))))return fail(403,"Assignment changed.");

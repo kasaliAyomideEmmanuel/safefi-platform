@@ -18,7 +18,10 @@
 .ad-error{background:#331e2c;color:#ffc2ce;padding:12px 15px;border:1px solid #753751;border-radius:10px;margin:8px 0}
 .ad-top,.ad-row,.ad-inline,.ad-bar{display:flex;align-items:center;flex-wrap:wrap;gap:12px;justify-content:space-between}
 .ad-top{margin-bottom:22px}.ad-right{text-align:right}.ad-right b{font-family:monospace}
-.ad-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}
+.ad-stats{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:14px}
+.ad-paid{color:#76f3c5;background:#0c4037;border:1px solid #23735b}
+.ad-payment{display:grid;gap:7px;margin:16px 0;padding:16px;border:1px solid #206251;border-radius:12px;background:#0b2b2b}
+.ad-payment strong{color:#7bf5cc}.ad-payment code{display:block;word-break:break-all}
 .ad-stats button{align-items:flex-start;flex-direction:column;padding:18px 20px;background:#111f32;border-color:var(--edge);border-radius:14px}
 .ad-stats span{display:flex;align-items:center;gap:9px;color:#b9cbe1;font-size:13px;text-align:left}.ad-stats svg{color:var(--teal)}
 .ad-stats strong{font-size:29px;font-weight:600}.sf-review button[aria-pressed=true]{border-color:#2ebdbd;background:#10303c}
@@ -42,4 +45,5 @@
 .ad-handoff{padding:16px;border-radius:12px;background:#102f35;margin-top:16px}.ad-handoff h3{margin-top:0}.sf-review pre{margin-top:10px}
 .ad-history{list-style:none;margin:15px 0 0 5px}.ad-history li{position:relative;padding:0 0 16px 19px;border-left:1px solid #305065}.ad-history li:last-child{border:0;padding-bottom:0}.ad-history li:before{content:"";position:absolute;left:-4px;top:6px;width:7px;height:7px;background:var(--teal);border-radius:50%}.ad-history p{margin:4px 0}
 @media(max-width:860px){.ad-board{grid-template-columns:1fr}.ad-cases{max-height:290px}.ad-stats{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.ad-stats button{padding:14px}.ad-bar button{margin-left:0}.ad-panel{padding:17px}.ad-gatecard{padding:26px 18px}.ad-access{padding:15px}.ad-stats span{font-size:12px}.ad-stats strong{font-size:24px}.ad-right{text-align:left}.ad-facts{padding:14px}.sf-review :is(input,textarea,select),.sf-review form :is(input,textarea,select){font-size:16px}}
+@media(max-width:860px){.ad-stats button:last-child:nth-child(odd){grid-column:1/-1;flex-direction:row;align-items:center;justify-content:space-between}}
 @media(max-width:400px){.ad-facts{grid-template-columns:1fr}.ad-stats button{padding:12px}.ad-stats span{gap:5px}.ad-stats svg{width:15px}.ad-gatecard>p{font-size:14px}}

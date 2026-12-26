@@ -229,7 +229,7 @@ function Activity({embedded=false,token=pilot.partnerToken}){
             <div><small>Purchase</small>{amount(r.gross)} TestUSDC</div>
             <div><small>Premium</small>{amount(r.premium)} TestUSDC</div>
             <div><Signal kind={r.payout?"ok":"idle"}>{statusLabels[r.status]}</Signal>
-              {r.payout&&<small>{amount(r.payout.amount)} TestUSDT</small>}</div>
+              {r.payout&&<small><a href={"https://testnet.bscscan.com/tx/"+r.payout.hash} target="_blank" rel="noreferrer">{amount(r.payout.amount)} TestUSDT ↗</a></small>}</div>
           </div>)}
         </div>
         {filtered.length>limit&&<button onClick={()=>show(n=>n+12)}>Show more receipts</button>}

@@ -6,6 +6,7 @@ import { pilot, rpcClient, logEndpoint } from "./claim-index.mjs";
 import { directory, readRoute, pilotRestriction } from "./partner-route.mjs";
 import "./DeveloperCentre.css";
 import { EmbedBuilder } from "./PartnerEmbed.jsx";
+import { useReceiptRefresh } from "./useReceiptRefresh.js";
 
 const base="https://safefi.net/.netlify/functions/";
 const explorer="https://testnet.bscscan.com/";
@@ -73,6 +74,7 @@ function Receipt({receipt:r}){
 }
 export function CoverageLookup({initial=""}){
   const [key,setKey]=useState(initial),[result,setResult]=useState({}),active=useRef(null);
+  useReceiptRefresh(result.receipt,setResult);
   async function lookup(value){
     active.current?.abort();
     const input=value.trim();
@@ -109,6 +111,7 @@ export function CoverageLookup({initial=""}){
     <div className="dc-actions"><small>Try a real testnet example</small>{samples.map(([label,value])=><button key={value} onClick={()=>lookup(value)}>{label}</button>)}</div>
     <small>Use public IDs only. Approval, claim and payout hashes are separate from the purchase hash.</small>
     {result.error&&<p className="dc-note" role="alert">{result.error}</p>}
+    {result.stale&&<p className="dc-note" role="status">Showing the last confirmed result. Retrying in 30 seconds.</p>}
     {result.receipt&&<Receipt receipt={result.receipt}/>}
   </section>;
 }

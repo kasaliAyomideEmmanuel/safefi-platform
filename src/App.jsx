@@ -3,13 +3,14 @@ import WalletMenu from "./WalletMenu.jsx";
 import ClaimFunding from "./ClaimFunding.jsx";
 import { legacyPool, readPublicPoolBalances } from "./pool-accounting.mjs";
 import { premiumPool } from "./safefi-pilot.mjs";
-import ClaimTracker from "./ClaimTracker.jsx";
+import ClaimTracker, { useTracker } from "./ClaimTracker.jsx";
 import ClaimForm from "./ClaimForm.jsx";
 import PartnerDashboard from "./PartnerDashboard.jsx";
 import DeveloperCentre, { CoverageLookup } from "./DeveloperCentre.jsx";
 import AdminDashboard from "./AdminDashboard.jsx";
 import ReviewCentre from "./ReviewCentre.jsx";
-import { pilot } from "./claim-index.mjs";
+import { pilot, walletView } from "./claim-index.mjs";
+import { amountText } from "./review-centre.mjs";
 import { PartnerDirectory, PartnerForm, usePartnerGate } from "./PartnerPublic.jsx";
 import { checkPilot } from "./partner-route.mjs";
 import { checkoutRoute } from "./embed-policy.mjs";
@@ -311,6 +312,7 @@ export default function SafeFiApp() {
     if (["#admin","#admin/partners"].includes(window.location.hash)) return {tab:"admin"};
     if(window.location.hash==="#partner")return {tab:"partner"};
     if(window.location.hash==="#pools")return {tab:"pools"};
+    if(window.location.hash==="#recovery")return {tab:"recovery"};
     if(window.location.hash==="#buy")return {tab:"buy"};
     const checkout=checkoutRoute(window.location.hash);
     if(checkout)return {tab:"buy",purchase:checkout.amount,asset:checkout.token};
@@ -329,7 +331,7 @@ export default function SafeFiApp() {
   };
   const [{tab, purchase,section,asset}, setPage] = useState(readPage);
   const goTo = (next, hash) => {
-    const path = ["pools","claims","submit-claim","admin","partner","verify","developers","buy"].includes(next) ? "#"+next+(hash ? "/"+hash : "") : next === "protect" ? "#protection" : "";
+    const path = ["pools","claims","submit-claim","admin","partner","verify","developers","buy","recovery"].includes(next) ? "#"+next+(hash ? "/"+hash : "") : next === "protect" ? "#protection" : "";
     if (window.location.hash !== path) {
       window.history.pushState(null, "", window.location.pathname + window.location.search + path);
     }
@@ -662,7 +664,16 @@ function PoolAccounting({pools, poolStatus}) {
   );
 }
 
+function usePayoutTotals(){
+  const {data,error}=useTracker();
+  if(!data)return {label:error?"Payouts unavailable":"Checking payouts…",amount:"",latest:null};
+  const view=walletView(data.rows,null,data.time);
+  const stale=error||data.behind>0||Math.abs(Date.now()/1000-data.time)>180;
+  return {label:(stale?"Last recorded · ":"")+view.payouts+" confirmed "+(view.payouts===1?"payout":"payouts"),
+    amount:amountText(view.paid)+" TestUSDT",latest:view.entries.find(r=>r.payout)?.payout};
+}
 function OverviewTab({ pools, poolStatus, poolError, loadingLive, refreshPools, onPartnerApply, onTrack }) {
+  const payouts=usePayoutTotals();
   const hasLivePools = pools.protection !== null;
   return (
     <div style={{ animation:"fadeUp 0.4s ease" }}>
@@ -704,7 +715,7 @@ function OverviewTab({ pools, poolStatus, poolError, loadingLive, refreshPools, 
             { type:"DEPLOYED", label:"BSC Testnet deployment manifest", amount:"chain 97", time:"testnet", color:"#00d4ff" },
             { type:"SMOKE PASS", label:"Protected transfer + premium split", amount:"999,000 / 1,000", time:"BscScan", color:"#00ff88" },
             { type:"CLAIM TEST", label:"Earlier SFI testnet claim", amount:"999,000 SFI", time:"testnet", color:"#ffd700" },
-            { type:"MOCK USDT", label:"Two confirmed pilot payouts", amount:"2 TestUSDT", time:"testnet", color:"#00ff88" },
+            { type:"MOCK USDT", label:payouts.label, amount:payouts.amount, time:"", color:"#00ff88" },
             { type:"SECURITY PASS", label:"Reentrancy and invariant suites", amount:"all pass", time:"local", color:"#a855f7" },
             { type:"VERIFIED", label:"Earlier contract sources published", amount:"17 earlier", time:"BscScan", color:"#00ff88" },
           ].map((ev,i)=>(
@@ -713,10 +724,10 @@ function OverviewTab({ pools, poolStatus, poolError, loadingLive, refreshPools, 
                 <div style={{ width:8, height:8, borderRadius:"50%", background:ev.color, boxShadow:`0 0 8px ${ev.color}`, flexShrink:0 }} />
                 <div>
                   <div style={{ fontSize:12, fontWeight:600, color:ev.color }}>{ev.type}</div>
-                  <div style={{ fontSize:11, color:"#475569" }}>{ev.label}</div>
+                  <div style={{ fontSize:12, color:"#a6b8ce" }}>{ev.label}</div>
                 </div>
               </div>
-              <span style={{ fontSize:11, color:"#334155" }}>{ev.time}</span>
+              {ev.type==="MOCK USDT"?<a href="#claims" style={{ fontSize:12, color:"#61ead3", textAlign:"right" }}>{ev.amount&&ev.amount+" ↗"}</a>:<span style={{ fontSize:11, color:"#95abc3" }}>{ev.time}</span>}
             </div>
           ))}
         </Card>
@@ -877,13 +888,19 @@ function VerificationCentre({ wallet, token }) {
 }
 
 function RecoveryCentre({ onTrack, onReport }) {
+  const payouts=usePayoutTotals();
   return <div style={{ animation:"fadeUp 0.4s ease" }}>
     <h1 style={{ fontSize:30, color:"#f1f5f9", marginBottom:8 }}>Recovery Centre</h1>
     <p style={{ color:"#94a3b8", lineHeight:1.7, marginBottom:22 }}>Each pilot payout requires two matching monitor approvals on BSC Testnet. TestUSDT is openly mintable and has no cash value. You can submit a testnet claim for review. Real USDT payments are unavailable.</p>
     <div style={{ display:"grid", gridTemplateColumns:"repeat(auto-fit,minmax(260px,1fr))", gap:16 }}>
       <Card accent="#ff6b35"><h2 style={{ color:"#e2e8f0", fontSize:17, marginBottom:10 }}>If an incident occurs</h2><p style={{ color:"#94a3b8", fontSize:13, lineHeight:1.7 }}>Choose a protected purchase, describe the incident and sign a message with the recipient wallet. Never share a seed phrase or private key.</p><button className="sf-track" onClick={onReport}>Submit a claim →</button></Card>
       <Card accent="#ffd700"><h2 style={{ color:"#e2e8f0", fontSize:17, marginBottom:10 }}>What is required for a claim</h2><p style={{ color:"#94a3b8", fontSize:13, lineHeight:1.7 }}>SafeFi reviews the signed report privately. Two monitors must approve the same claim within 30 days of purchase. A submission does not extend the window or guarantee a payment.</p></Card>
-      <Card accent="#00d4ff"><h2 style={{ color:"#e2e8f0", fontSize:17, marginBottom:10 }}>Current status</h2><p style={{ color:"#94a3b8", fontSize:13, lineHeight:1.7 }}>Follow on-chain approvals and payouts in the tracker. The mock-TestUSDT pilot is funded separately from the Recovery Fund.</p><a href={`https://testnet.bscscan.com/tx/${MOCK_USDT_PAYOUT_TX}`} target="_blank" rel="noreferrer" style={{ color:"#00d4ff", fontSize:13 }}>View first mock payout ↗</a><br/><button className="sf-track" onClick={onTrack}>Open claim tracker →</button></Card>
+      <Card accent="#00d4ff"><h2 style={{ color:"#e2e8f0", fontSize:17, marginBottom:10 }}>Testnet recoveries</h2>
+        <div role="status"><strong style={{color:"#67e8c9",fontSize:22}}>{payouts.amount}</strong>
+        <p style={{color:"#b1c4d8",fontSize:13,lineHeight:1.7}}>{payouts.label} · All wallets</p></div>
+        <p style={{color:"#94a3b8",fontSize:13,lineHeight:1.7,margin:"12px 0"}}>Payments come from the settlement contract. The Recovery Fund balance is separate.</p>
+        {payouts.latest&&<a href={"https://testnet.bscscan.com/tx/"+payouts.latest.hash} target="_blank" rel="noreferrer" style={{color:"#50d9f8",fontSize:13}}>Latest recorded payment · {amountText(payouts.latest.amount)} TestUSDT ↗</a>}
+        <br/><button className="sf-track" onClick={onTrack}>Open claim tracker →</button></Card>
     </div>
   </div>;
 }

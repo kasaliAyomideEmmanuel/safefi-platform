@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { formatUnits } from "ethers";
-import { guardian, moves, recommendation, statuses } from "./admin-policy.mjs";
-import { Findings } from "./ReviewCentre.jsx";
-import { questions } from "./review-centre.mjs";
+import { guardian, moves, recommendation, statuses, paymentFor, withPayment, mergePayments } from "./admin-policy.mjs";
+import { Findings, PaymentRecord } from "./ReviewCentre.jsx";
+import { questions, exerciseReceipt } from "./review-centre.mjs";
 import { same, windowSeconds } from "./claim-request.mjs";
 import { useTracker } from "./ClaimTracker.jsx";
 import { pilot } from "./claim-index.mjs";
@@ -74,7 +74,7 @@ export function ReviewBoard({api,exit,expires}) {
   const [focus,setFocus]=useState(null),[busy,setBusy]=useState(false),[problem,setProblem]=useState("");
   const [time,setTime]=useState(0), [limit,setLimit]=useState(12);
   const current=useRef(0);
-  async function refresh() {
+  async function refresh(background=false) {
     const sequence=++current.current;
     setBusy(true);setProblem("");
     try {
@@ -86,20 +86,41 @@ export function ReviewBoard({api,exit,expires}) {
         for(const row of page.rows) items.set(row.coverageId,row);
         offset=page.next;
       } while(offset!=null);
-      setRows([...items.values()].sort((a,b)=>b.receivedAt.localeCompare(a.receivedAt)));
-      setTime(Date.now());
+      const list=[...items.values()].sort((a,b)=>b.receivedAt.localeCompare(a.receivedAt));
+      setRows(old=>mergePayments(list,old));
+      if(background!==true)setTime(Date.now());
     } catch(e) { if(sequence===current.current) setProblem(e.message); }
     finally { if(sequence===current.current) setBusy(false); }
   }
   useEffect(()=>{ refresh(); return ()=>{current.current++;}; },[]);
   const chain=tracker.data;
   const offline=tracker.error || !chain || !!chain.behind || Math.abs(Date.now()/1000-chain.time)>180;
+  useEffect(()=>{
+    if(!offline||busy)return;
+    const check=()=>{if(!document.hidden)refresh(true);};
+    const timer=setInterval(check,30000);
+    document.addEventListener("visibilitychange",check);
+    return ()=>{clearInterval(timer);document.removeEventListener("visibilitychange",check);};
+  },[offline,busy]);
+  // Follow the same finalized blocks as the public tracker without replacing
+  // the guardian's draft or refetching the signed reports on every tick.
+  const remember=(id,payout)=>setRows(old=>old?.map(r=>r.coverageId===id?withPayment(r,payout):r));
+  useEffect(()=>{
+    if(!rows||!chain||offline)return;
+    const index=new Map(chain.rows.filter(r=>r.payout).map(r=>[r.id,r]));
+    const next=rows.map(r=>{
+      if(r.payout||!index.has(r.coverageId))return r;
+      try{return withPayment(r,paymentFor(r,index.get(r.coverageId),chain.block));}
+      catch{return r;}
+    });
+    if(next.some((r,i)=>r!==rows[i]))setRows(old=>mergePayments(old,next));
+  },[chain,rows,offline]);
   const filtered=(rows||[]).filter(r=>(filter==="all"||r.status===filter) &&
-    [r.reference,r.recipient,r.category,r.purchaseHash,r.coverageId].some(v=>v.toLowerCase().includes(query.trim().toLowerCase())));
+    [r.reference,r.recipient,r.category,r.purchaseHash,r.coverageId,r.payout?.hash].some(v=>v?.toLowerCase().includes(query.trim().toLowerCase())));
   const count=stage=>rows?rows.filter(r=>stage==="all"||stage===r.status).length:"–";
   const selected=filtered.find(r=>r.coverageId===focus) || filtered[0];
   const update=summary=>{
-    setRows(old=>old.map(r=>r.coverageId===summary.coverageId?summary:r));
+    setRows(old=>old.map(r=>r.coverageId===summary.coverageId?withPayment(summary,r.payout):r));
     setFilter("all");setFocus(summary.coverageId);
   };
   const paid=(chain?.rows||[]).filter(r=>r.payout);
@@ -109,7 +130,7 @@ export function ReviewBoard({api,exit,expires}) {
         <button onClick={exit}><Icon name="lock"/> Lock</button></div>
     </div>
     <div className="ad-stats">
-      {[["all","All reports","list"],["received","New reports","clock"],["review","In review","search"],["ready","Ready for monitors","shield"]].map(([s,label,icon])=>
+      {[["all","All reports","list"],["received","New reports","clock"],["review","In review","search"],["ready","Ready for monitors","shield"],["paid","Paid","check"]].map(([s,label,icon])=>
         <button key={s} aria-pressed={filter===s} onClick={()=>{setFilter(s);setQuery("");setLimit(12);}}>
           <span><Icon name={icon}/>{label}</span><strong>{count(s)}</strong>
         </button>)}
@@ -120,7 +141,7 @@ export function ReviewBoard({api,exit,expires}) {
         <span>{paid.length} payouts · {formatUnits(paid.reduce((sum,r)=>sum+r.payout.amount,0n),6)} TestUSDT across pilot</span></>}
       <button disabled={tracker.busy} onClick={tracker.refresh}><Icon name="refresh" size={15}/> Check chain</button>
     </div>
-    <small>Independent approvals · <a href={scan+"/address/"+pilot.usdtClaimSettlement} target="_blank" rel="noreferrer">{short(pilot.usdtClaimSettlement)} ↗</a> · Keep the <a href={scan+"/address/"+pilot.legacySettlement} target="_blank" rel="noreferrer">original settlement</a> paused. Reactivating it stops new votes here and restores its earlier approval rules.</small>
+    <small>Payments refresh every 30 seconds while visible. The Paid count includes signed reports only. Pilot totals include all payments. <a href={scan+"/address/"+pilot.usdtClaimSettlement} target="_blank" rel="noreferrer">Current settlement ↗</a> · Keep the <a href={scan+"/address/"+pilot.legacySettlement} target="_blank" rel="noreferrer">original settlement</a> paused.</small>
     {problem && <div role="alert" className="ad-error">{problem} {rows && "Showing the last queue loaded."}</div>}
     <div className="ad-board">
       <aside className="ad-panel ad-inbox">
@@ -133,19 +154,19 @@ export function ReviewBoard({api,exit,expires}) {
         <div className="ad-cases">
         {filtered.slice(0,limit).map(r=><button key={r.coverageId} aria-pressed={selected?.coverageId===r.coverageId} onClick={()=>setFocus(r.coverageId)}>
           <div className="ad-row"><code>{r.reference}</code><Badge value={r.status}/></div>
-          <b>{r.category}</b><small>{r.loss} TestUSDC · {date(r.receivedAt)}</small>
+          <b>{r.category}</b><small>{r.payout?formatUnits(r.payout.amount,6)+" TestUSDT paid · "+date(r.payout.time*1000):r.loss+" TestUSDC · "+date(r.receivedAt)}</small>
         </button>)}
         {filtered.length>limit && <button onClick={()=>setLimit(n=>n+12)}>Show more reports</button>}</div>
         {!filtered.length && rows && <p>{rows.length?"No reports match these filters.":"No signed reports received."}</p>}
       </aside>
-      {selected ? <CasePanel key={selected.coverageId} item={selected} api={api} update={update} busy={busy} synced={time}
+      {selected ? <CasePanel key={selected.coverageId} item={selected} api={api} update={update} remember={remember} busy={busy} synced={time}
         receipt={chain?.rows.find(r=>r.id===selected.coverageId)} offline={offline} paused={chain?.paused}/> :
         <div className="ad-panel ad-empty"><Icon name="list" size={32}/><h2>{!rows?problem?"Could not load reports":"Loading reports…":rows.length?"No matching reports":"Your queue is clear"}</h2>
         <p>{!rows?"Refresh the queue to try again.":rows.length?"Try a different search or review status.":"Signed reports will appear here when you refresh. A protected purchase alone does not create a report."}</p></div>}
     </div>
   </section>;
 }
-function CasePanel({item,api,update,busy,synced,receipt,offline,paused}) {
+function CasePanel({item,api,update,remember,busy,synced,receipt,offline,paused}) {
   const [detail,setDetail]=useState(null),[problem,setProblem]=useState(""),[notice,setNotice]=useState("");
   const [note,setNote]=useState(""),[amount,setAmount]=useState(""),[to,setTo]=useState("");
   const [saving,setSaving]=useState(false),[reload,setReload]=useState(0);
@@ -155,6 +176,7 @@ function CasePanel({item,api,update,busy,synced,receipt,offline,paused}) {
     setProblem("");setDetail(null);setNotice("");setBrief("");setNote("");setAmount("");
     api({action:"detail",coverageId:item.coverageId}).then(data=>{
       if(!live) return;
+      if(data.summary.payout)remember(item.coverageId,data.summary.payout);
       setDetail(data);setTo(data.summary.status);setQuestion(data.analysis?.mismatch?"delivery":"incident");
     }).catch(e=>{if(live)setProblem(e.message);});
     return ()=>{live=false;};
@@ -162,7 +184,8 @@ function CasePanel({item,api,update,busy,synced,receipt,offline,paused}) {
 
   if(!detail) return <div className="ad-panel ad-empty">{problem?<><div className="ad-error" role="alert">{problem}</div><button onClick={()=>setReload(x=>x+1)}>Reload case</button></>:<p>Opening report…</p>}</div>;
   const {report,summary,history}=detail;
-  const from=summary.status, last=history.at(-1);
+  const paid=item.payout||summary.payout;
+  const from=paid?"paid":summary.status, last=history.at(-1);
   const matches=receipt && receipt.purchase.hash===report.purchaseHash && same(receipt.recipient,report.recipient);
   const expired=matches && Date.now()/1000>receipt.purchase.time+windowSeconds;
   const approvals=matches ? Math.max(0,...receipt.claims.map(c=>c.approvals.length)):0;
@@ -173,7 +196,7 @@ function CasePanel({item,api,update,busy,synced,receipt,offline,paused}) {
   const reloadCase=()=>{setReload(x=>x+1);setAmount("");};
   async function save(e) {
     e.preventDefault();
-    if(saving || busy) return;
+    if(saving || busy || paid || receipt?.payout) return;
     setSaving(true);setProblem("");setNotice("");
     try {
       const result=await api({action:"review",coverageId:report.coverageId,revision:summary.revision,to,note,amount,question,brief});
@@ -189,11 +212,12 @@ function CasePanel({item,api,update,busy,synced,receipt,offline,paused}) {
     <div className="ad-facts">
       <div><small>Reported loss</small><b>{report.loss} TestUSDC</b></div>
       <div><small>Incident time</small><b>{date(report.incidentTime*1000)}</b></div>
-      <div><small>Monitor approvals{offline?" · last seen":""}</small><b>{matches?approvals+" / 2":"Unavailable"}</b></div>
-      <div><small>On-chain payment{offline?" · last seen":""}</small><b>{!matches?"Unavailable":receipt.payout?<a href={scan+"/tx/"+receipt.payout.hash} target="_blank" rel="noreferrer">{formatUnits(receipt.payout.amount,6)} TestUSDT ↗</a>:expired?"Window closed":"Unpaid"}</b></div>
+      <div><small>Monitor approvals{offline&&!paid?" · last seen":""}</small><b>{paid?"2 / 2":matches?approvals+" / 2":"Unavailable"}</b></div>
+      <div><small>On-chain payment</small><b>{paid?formatUnits(paid.amount,6)+" TestUSDT":!matches||offline?"Unavailable":expired?"Window closed":"Unpaid"}</b></div>
     </div>
+    {paid&&<PaymentRecord paid={paid} purchaseHash={report.purchaseHash} exercise={paid.exercise||!!(matches&&exerciseReceipt(receipt))}/>}
     <h3>Incident report</h3><p className="ad-note" dir="auto">{report.description}</p>
-    <Findings audit={audit} block={audit?.block}/>
+    {!paid&&<Findings audit={audit} block={audit?.block}/>}
     {report.evidence && <div className="ad-evidence"><small>External evidence from claimant · unverified</small><a target="_blank" rel="noopener noreferrer nofollow" href={report.evidence}>{report.evidence} ↗</a></div>}
     <details><summary>Purchase &amp; verification</summary>
       <dl>{[["Recipient",report.recipient],["Coverage ID",report.coverageId],["Purchase",report.purchaseHash]].map(([label,v])=>
@@ -209,7 +233,7 @@ function CasePanel({item,api,update,busy,synced,receipt,offline,paused}) {
       {last.assigned?<><p>{last.brief}</p><small>Assigned to {last.assigned.map(short).join(" / ")}</small>
         <a href="#admin/monitors">Open monitor centre →</a></>:<p>Reopen and recommend again to assign eligible monitors.</p>}
     </div>}
-    <form onSubmit={save}>
+    {!paid&&<form onSubmit={save}>
       <h3>Record review</h3>
       <p>The claimant sees status changes and evidence requests. Private notes stay with the guardian. Saving a review sends no payment.</p>
       {approvals>0&&!receipt?.payout&&<p className="ad-warn">One approval is already on-chain. Reopening or closing stops further approvals on this site. You cannot replace the proposal or revoke that vote.</p>}
@@ -229,9 +253,11 @@ function CasePanel({item,api,update,busy,synced,receipt,offline,paused}) {
       {notice && <p role="status" className="ad-green">{notice}</p>}
       <button type="submit" className="ad-primary" disabled={busy||saving||note.trim().length<5||!!(proposing && (blocked || approvals || !proposed))}>
         <Icon name="check"/>{saving?"Saving…":from===to?"Save note":"Save review"}</button>
-    </form>
+    </form>}
     <h3>Review history</h3>
-    <ol className="ad-history">{[...history].reverse().map((entry,i)=><li key={history.length-i}>
+    <ol className="ad-history">
+    {paid&&<li><b>Paid on BSC Testnet</b><small>{formatUnits(paid.amount,6)} TestUSDT · {date(paid.time*1000)}</small></li>}
+    {[...history].reverse().map((entry,i)=><li key={history.length-i}>
       <b>{entry.from===entry.to?"Note added":statuses[entry.from]+" → "+statuses[entry.to]}</b>
       {entry.amount && <small>{entry.amount} TestUSDT proposed · Block {entry.block}</small>}
       {entry.question&&<p>Requested · {questions[entry.question]}</p>}
