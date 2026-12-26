@@ -1,7 +1,7 @@
 import { verifyMessage } from "ethers";
 import { verifyPurchase } from "./coverage-service.mjs";
 import { investigate } from "./review-centre.mjs";
-import { advance, checkpoint, groupReceipts, logEndpoint, readEndpoint, rpcClient, verifyRows } from "./claim-index.mjs";
+import { advance, checkpoint, groupReceipts, logEndpoint, readEndpoint, rpcClient, verifyRows, pilot } from "./claim-index.mjs";
 import { normalize, reference, ReportError, same, statement, validateReceipt } from "./claim-request.mjs";
 
 // Read the receipt from SafeFi's own chain index, never from a client-provided row.
@@ -47,7 +47,7 @@ export async function handleReport(request,{origin,lookup,store,now=Math.floor(D
     const key=ref+"-"+row.id.slice(18)+".json";
     const receivedAt=new Date(now*1000).toISOString();
     const record={reference:ref,status:"received",receivedAt,network:"BSC Testnet",block,
-      report,signature:body.signature,origin,partnerToken:row.partner,verifiedRecipient:signer,
+      report,signature:body.signature,origin,partnerToken:row.partner,verifiedRecipient:signer,settlement:pilot.usdtClaimSettlement,
       investigation:investigate(report,row,Math.max(now,time))};
     // A conditional write serializes concurrent requests for the same receipt.
     const {modified}=await store.setJSON(key,record,{onlyIfNew:true});

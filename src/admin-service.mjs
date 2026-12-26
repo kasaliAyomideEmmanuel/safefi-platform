@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
+import { pilot } from "./claim-index.mjs";
 import { applicantView, partnerAdmin } from "./partner-service.mjs";
 import { portalIdentity, portalMessage } from "./portal-policy.mjs";
 import { isHexString, verifyMessage } from "ethers";
@@ -62,8 +63,12 @@ async function readCase(key,{reports,reviews},full=false) {
   // Recheck the exact signed payload as of receipt, not the current time.
   const received=Math.floor(Date.parse(receivedAt)/1000);
   const checked=normalize(report,received);
+  // Original reports predate the version field. Reconstruct their original
+  // signed text, while accepting new intake only for the current deployment.
+  const scope=record.settlement??pilot.legacySettlement;
+  if(scope!==pilot.usdtClaimSettlement&&scope!==pilot.legacySettlement)throw Error("Invalid settlement");
   if(!Number.isSafeInteger(received) || reportKey(checked.coverageId)!==key || ref!==reference(checked.coverageId) ||
-     !same(checked.recipient,verifiedRecipient) || !same(verifyMessage(statement(checked,origin),signature),verifiedRecipient))
+     !same(checked.recipient,verifiedRecipient) || !same(verifyMessage(statement(checked,origin,scope),signature),verifiedRecipient))
     throw Error("Invalid report");
   const history=stored?.data.history ?? [];
   if(!Array.isArray(history) || (stored && !stored.etag)) throw Error("Invalid history");

@@ -62,7 +62,7 @@ export async function handleCoverage(request,{load,rpc,now=Math.floor(Date.now()
       purchaser:row.buyer,recipient:row.recipient,partnerToken:row.partner,paymentToken:pilot.testUSDC,
       gross:row.gross.toString(),premium:row.premium.toString(),net:(row.gross-row.premium).toString(),
       tokensReceived:row.output.toString(),decimals:6,outputDecimals,status,settlementPaused:paused,approvals,
-      payout:row.payout?{token:pilot.testUsdt,amount:row.payout.amount.toString(),transactionHash:row.payout.hash}:null
+      payout:row.payout?{settlement:row.payout.settlement,token:pilot.testUsdt,amount:row.payout.amount.toString(),transactionHash:row.payout.hash}:null
     });
   }catch{
     return fail(503,"unavailable","Unable to confirm the receipt against BSC Testnet. Please retry.");

@@ -8,7 +8,7 @@ export const contracts = {
   payment: "0xA6DD768593300d443cEd0f2d57dc534adFCE5EcE",
   partner: "0x741C99E54FADc1A141E8cAa74c9c00Ecd37340dc",
   dex: "0xe81cfF4480b0Fc836962979fbb03B4e7e3529d3F",
-  settlement: "0xe38444567a4697B766A38F1756820796CE687458",
+  settlement: "0x861Cb2F6Ea3413b6fF10f5867963702DB1991982",
   payout: "0xC694e7aB3c16616A30778997F17a0d77DEBbCfb7"
 };
 export const interfaces = {
