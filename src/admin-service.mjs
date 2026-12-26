@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
+import { emailSettings, stopEmail } from "./claim-email.mjs";
 import { pilot } from "./claim-index.mjs";
 import { applicantView, partnerAdmin } from "./partner-service.mjs";
 import { portalIdentity, portalMessage } from "./portal-policy.mjs";
@@ -55,7 +56,7 @@ async function readSession(request,{origin,admin,sessions,now},portal=false) {
   return {key:auth[1],project:sess.project};
 }
 
-async function readCase(key,{reports,reviews},full=false) {
+export async function readCase(key,{reports,reviews},full=false) {
   if(!validKey.test(key)) throw Error("Invalid key");
   const [record,stored]=await Promise.all([reports.get(key,{type:"json"}),reviews.getWithMetadata(key,{type:"json"})]);
   if(!record) return null;
@@ -220,6 +221,12 @@ async function caseOperation(body,env,user){
   if(!isHexString(coverageId,32)||coverageId!==coverageId.toLowerCase())return fail(400,"Invalid receipt.");
   const key=reportKey(coverageId),record=await readCase(key,env,true);
   if(!record||!visibleTo(record,user))return fail(404,"No matching case for this wallet.");
+  if(action.startsWith("email")){
+    if(monitor)return fail(403,"Only the claim recipient can manage email updates.");
+    if(!env.contacts)return fail(503,"Email settings unavailable.");
+    const result=await emailSettings(body,env,record);
+    return reply(result.status,result.data);
+  }
   const {summary,report,history,etag}=record;
   const last=history.at(-1);
   if(action!=="caseRead"&&body.revision!==history.length)return conflict();
@@ -306,7 +313,11 @@ export async function handleAdmin(request,options) {
       if(!identity)return fail(403,"Use a wallet authorized for this role.");
       return await authenticate(request,body,env,identity);
     }
-    if(["caseQueue","caseRead","caseReply","caseReturn","casePrepare","caseLogout"].includes(body?.action)){
+    if(body?.action==="emailStopLink"){
+      const result=await stopEmail(body,env.contacts);
+      return reply(result.status,result.data);
+    }
+    if(["caseQueue","caseRead","caseReply","caseReturn","casePrepare","caseLogout","emailStatus","emailStart","emailVerify","emailOff"].includes(body?.action)){
       const session=await readSession(request,env,"case");
       if(!session||!caseAccount(session.project.role,session.project.wallet,env.monitors))return fail(401,"Sign in again to open your cases.");
       if(body.action==="caseLogout"){await env.sessions.setJSON(session.key,{revoked:true});return reply(200,{locked:true});}
