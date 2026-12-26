@@ -5,6 +5,7 @@ import { Findings } from "./ReviewCentre.jsx";
 import { questions } from "./review-centre.mjs";
 import { same, windowSeconds } from "./claim-request.mjs";
 import { useTracker } from "./ClaimTracker.jsx";
+import { pilot } from "./claim-index.mjs";
 import "./AdminDashboard.css";
 import { useDashboardSession } from "./useDashboardSession.js";
 import PartnerBoard from "./PartnerBoard.jsx";
@@ -119,6 +120,7 @@ export function ReviewBoard({api,exit,expires}) {
         <span>{paid.length} payouts · {formatUnits(paid.reduce((sum,r)=>sum+r.payout.amount,0n),6)} TestUSDT across pilot</span></>}
       <button disabled={tracker.busy} onClick={tracker.refresh}><Icon name="refresh" size={15}/> Check chain</button>
     </div>
+    <small>Independent approvals · <a href={scan+"/address/"+pilot.usdtClaimSettlement} target="_blank" rel="noreferrer">{short(pilot.usdtClaimSettlement)} ↗</a> · Keep the <a href={scan+"/address/"+pilot.legacySettlement} target="_blank" rel="noreferrer">original settlement</a> paused. Reactivating it stops new votes here and restores its earlier approval rules.</small>
     {problem && <div role="alert" className="ad-error">{problem} {rows && "Showing the last queue loaded."}</div>}
     <div className="ad-board">
       <aside className="ad-panel ad-inbox">

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { isHexString } from "ethers";
 import { useDashboardSession } from "./useDashboardSession.js";
 import { statuses } from "./admin-policy.mjs";
+import { pilot } from "./claim-index.mjs";
 import { isProduction, same } from "./claim-request.mjs";
 import { amountText, prepareApproval } from "./review-centre.mjs";
 import "./ReviewCentre.css";
@@ -47,6 +48,7 @@ export default function ReviewCentre(props){
         <Mark monitor={monitor}/><div className="ad-kicker">SafeFi · BSC Testnet</div>
         <h1>{title}</h1>
         <p>{monitor?"Review the purchase record and proposed payment for cases assigned to your monitor wallet.":"See review decisions, reply to evidence requests and track test payments with the wallet that received your purchase."}</p>
+        {monitor&&<small>The <a href={explorer+"address/"+pilot.usdtClaimSettlement} target="_blank" rel="noreferrer">settlement contract ↗</a> blocks the buyer and recipient wallets from voting. If you control either wallet, decline the case even when using another address.</small>}
         {wallet&&<div className="rc-id"><span>Connected wallet</span><code>{short(wallet)}</code></div>}
         {wallet&&!authorized?<div className="ad-error" role="alert">This wallet is not a configured monitor. Switch accounts to continue.</div>:
           <button className="ad-primary" disabled={connecting||busy} onClick={wallet?signIn:connect}>
@@ -225,7 +227,7 @@ function FileView({api,monitor,wallet,getProvider,current,refresh,notify,reload}
         <div className="ad-handoff"><h3>Proposed payment · {proposal.amount} TestUSDT</h3>
           <small>Recipient</small><code>{proposal.report.recipient}</code>
           <small>Incident · {time(proposal.report.incidentTime*1000)} · Reported loss {proposal.report.loss} TestUSDC</small>
-          <small>Settlement contract</small><code>{proposal.packet.contract}</code>
+          <small>Settlement contract</small><a href={explorer+"address/"+pilot.usdtClaimSettlement} target="_blank" rel="noreferrer"><code>{proposal.packet.contract} ↗</code></a>
           <p>Your approval can pay the recipient immediately if the other vote arrives first. Use BSC Testnet only.</p>
           {tx?null:
             !isProduction(location.hostname)?<p className="ad-warn">Preview only. Transactions disabled.</p>:
