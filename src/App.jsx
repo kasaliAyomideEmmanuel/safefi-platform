@@ -1,4 +1,5 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
+import WalletMenu from "./WalletMenu.jsx";
 import ClaimFunding from "./ClaimFunding.jsx";
 import { legacyPool, readPublicPoolBalances } from "./pool-accounting.mjs";
 import { premiumPool } from "./safefi-pilot.mjs";
@@ -250,10 +251,10 @@ function Badge({ children, color }) {
 }
 
 function Notification({ msg, color, onClose }) {
-  useEffect(()=>{ const t=setTimeout(onClose,4000); return()=>clearTimeout(t); },[]);
+  useEffect(()=>{ const t=setTimeout(onClose,4000); return()=>clearTimeout(t); },[msg]);
   return (
     <div className="sf-status" role="status" style={{
-      position:"fixed", top:24, right:24, zIndex:1000,
+      position:"fixed", bottom:24, right:24, zIndex:90,
       background:"#0f172a", border:`1px solid ${color}44`, borderRadius:12,
       padding:"14px 20px", color, fontSize:13, fontWeight:500,
       boxShadow:`0 8px 32px ${color}22`, animation:"fadeUp 0.3s ease",
@@ -296,6 +297,12 @@ function Steps({ steps, current }) {
 // ═══════════════════════════════════════════════════════════
 // MAIN APP
 // ═══════════════════════════════════════════════════════════
+const disconnectKey = "safefi-wallet-disconnected";
+function isDisconnected() {
+  try { return localStorage.getItem(disconnectKey) === "1"; }
+  catch { return false; }
+}
+
 export default function SafeFiApp() {
   const readPage = () => {
     if (["#admin","#admin/partners"].includes(window.location.hash)) return {tab:"admin"};
@@ -341,29 +348,61 @@ export default function SafeFiApp() {
   const [loadingLive, setLoadingLive] = useState(true);
   const [poolError, setPoolError] = useState(false);
   const [connectingWallet, setConnectingWallet] = useState(false);
+  // Clear private forms on sign-out, while preserving drafts during initial connection.
+  const [signOutCount, setSignOutCount] = useState(0);
+  const disconnected = useRef(null);
+  const walletVersion = useRef(0);
+  const connecting = useRef(false);
 
   useEffect(()=>{ setTimeout(()=>setMounted(true),100); },[]);
 
+  const clearWallet = useCallback(() => {
+    walletVersion.current++;
+    disconnected.current = true;
+    setWallet(null);
+    setSignOutCount(count => count + 1);
+    setNotification(null);
+  }, []);
+
   useEffect(() => {
     const provider = getInjectedProvider();
-    if (!provider) return undefined;
-    const handleAccountsChanged = (accounts) => setWallet(accounts?.[0] || null);
-    const handleDisconnect = () => setWallet(null);
+    disconnected.current = isDisconnected();
+    const handleAccountsChanged = accounts => {
+      if (disconnected.current || connecting.current) return;
+      walletVersion.current++;
+      setWallet(accounts?.[0] || null);
+    };
+    const handleDisconnect = () => {
+      walletVersion.current++;
+      setWallet(null);
+    };
+    const handleStorage = event => {
+      if (event.key === disconnectKey && event.newValue === "1") clearWallet();
+    };
     const handleChainChanged = (chainId) => {
-      if (chainId !== BSC_TESTNET.chainId) {
+      if (!disconnected.current && chainId !== BSC_TESTNET.chainId) {
         notify("Switch to BNB Chain Testnet to use SafeFi testnet features.", "#ffd700");
       }
     };
-    provider.request({ method: "eth_accounts" }).then(handleAccountsChanged).catch(() => {});
-    provider.on?.("accountsChanged", handleAccountsChanged);
-    provider.on?.("disconnect", handleDisconnect);
-    provider.on?.("chainChanged", handleChainChanged);
+    // An old account lookup must never undo a disconnect or a newer selection.
+    const version = walletVersion.current;
+    if (provider && !disconnected.current) {
+      provider.request({ method: "eth_accounts" }).then(accounts => {
+        if (walletVersion.current === version) handleAccountsChanged(accounts);
+      }).catch(() => {});
+    }
+    window.addEventListener("storage", handleStorage);
+    provider?.on?.("accountsChanged", handleAccountsChanged);
+    provider?.on?.("disconnect", handleDisconnect);
+    provider?.on?.("chainChanged", handleChainChanged);
     return () => {
-      provider.removeListener?.("accountsChanged", handleAccountsChanged);
-      provider.removeListener?.("disconnect", handleDisconnect);
-      provider.removeListener?.("chainChanged", handleChainChanged);
+      walletVersion.current++;
+      window.removeEventListener("storage", handleStorage);
+      provider?.removeListener?.("accountsChanged", handleAccountsChanged);
+      provider?.removeListener?.("disconnect", handleDisconnect);
+      provider?.removeListener?.("chainChanged", handleChainChanged);
     };
-  }, []);
+  }, [clearWallet]);
 
   const notify = (msg, color="#00ff88") => {
     setNotification({ msg, color });
@@ -380,18 +419,42 @@ export default function SafeFiApp() {
     if (!provider) {
       notify("No browser wallet found. Install or open MetaMask, then refresh this page.", "#ffd700"); return;
     }
-    if (connectingWallet) return;
+    if (connecting.current || wallet) return;
+    const version = ++walletVersion.current;
+    connecting.current = true;
     setConnectingWallet(true);
     try {
       const accounts = await provider.request({ method:"eth_requestAccounts" });
+      if (walletVersion.current !== version) return;
       if (!accounts?.[0]) throw new Error("No wallet account was returned.");
       await ensureBscTestnet(provider);
-      setWallet(accounts[0]);
-      notify(`Connected: ${truncate(accounts[0])}`);
+      const [active] = await provider.request({ method:"eth_accounts" });
+      if (walletVersion.current !== version) return;
+      if (!active || active.toLowerCase() !== accounts[0].toLowerCase()) throw new Error("Wallet changed. Connect again.");
+      disconnected.current = false;
+      try { localStorage.removeItem(disconnectKey); } catch { /* In-memory session only. */ }
+      setWallet(active);
+      notify(`Connected: ${truncate(active)}`);
     } catch(e) {
-      notify(walletErrorMessage(e), "#ff4444");
+      if (walletVersion.current === version) notify(walletErrorMessage(e), "#ff4444");
     } finally {
+      connecting.current = false;
       setConnectingWallet(false);
+    }
+  };
+
+  const disconnectWallet = async () => {
+    clearWallet();
+    const version = walletVersion.current;
+    try { localStorage.setItem(disconnectKey, "1"); } catch { /* Still disconnect this page. */ }
+    notify("Wallet disconnected from SafeFi.");
+    try {
+      // Only release this site's account connection. No signature or token transaction.
+      await getInjectedProvider()?.request({method:"wallet_revokePermissions", params:[{eth_accounts:{}}]});
+    } catch {
+      if (version === walletVersion.current) {
+        setNotification({msg:"Disconnected from SafeFi. You can also remove site access in your wallet settings.",color:"#87eaff"});
+      }
     }
   };
 
@@ -446,7 +509,7 @@ export default function SafeFiApp() {
         button:hover:not(:disabled){filter:brightness(1.1);transform:translateY(-1px)}
         button{transition:all 0.2s}
         .sf-track {display:inline-flex;align-items:center;justify-content:center;gap:6px;font-size:13px;font-family:inherit;font-weight:600;border:1px solid #256373;background:#0d2b3b;color:#53e3ee;border-radius:9px;padding:11px 15px;margin-top:14px;cursor:pointer}
-        @media(max-width:520px){.sf-header>div:nth-child(2)>div:has(span){display:none!important}.sf-header>div:nth-child(2)>button{padding:8px 12px!important}.sf-header>div:first-child>div>div:nth-child(2){display:none}.sf-header img{width:34px!important;height:34px!important}.sf-header>div:nth-child(2){margin-left:auto}.sf-header{gap:6px!important}}
+        @media(max-width:520px){.sf-header .sf-network,.sf-header .sf-loading{display:none!important}.sf-header>div:first-child>div>div:nth-child(2){display:none}.sf-header img{width:34px!important;height:34px!important}.sf-header>div:nth-child(2){margin-left:auto}.sf-header{gap:6px!important}}
         @media(max-width:700px){.sf-main{padding:16px!important}.sf-header{padding:14px 16px!important;gap:12px;flex-wrap:wrap}.sf-dual{grid-template-columns:1fr!important}.sf-four{grid-template-columns:repeat(2,minmax(0,1fr))!important}.sf-flex{flex-wrap:wrap!important}.sf-nav{padding:0 12px!important}.sf-nav button{padding:12px!important}.sf-status{right:12px!important;left:12px!important;max-width:none!important}}
       `}</style>
 
@@ -468,20 +531,13 @@ export default function SafeFiApp() {
         </div>
         <div style={{ display:"flex", alignItems:"center", gap:8 }}>
 
-          {loadingLive && <div style={{ width:16, height:16, border:"2px solid #00d4ff", borderTopColor:"transparent", borderRadius:"50%", animation:"spin 0.8s linear infinite" }} />}
-          <div style={{ display:"flex", alignItems:"center", gap:6, background:"#0f172a", border:"1px solid #1e293b", borderRadius:20, padding:"5px 12px", fontSize:12 }}>
+          {loadingLive && <div className="sf-loading" style={{ width:16, height:16, border:"2px solid #00d4ff", borderTopColor:"transparent", borderRadius:"50%", animation:"spin 0.8s linear infinite" }} />}
+          <div className="sf-network" style={{ display:"flex", alignItems:"center", gap:6, background:"#0f172a", border:"1px solid #1e293b", borderRadius:20, padding:"5px 12px", fontSize:12 }}>
             <PulseDot color="#00ff88" />
             <span style={{ color:"#64748b" }}>BNB Chain</span>
           </div>
-          <button onClick={connectWallet} disabled={connectingWallet} style={{
-            background: wallet ? "transparent" : "linear-gradient(135deg,#00d4ff,#00ff88)",
-            border: wallet ? "1px solid #00d4ff44" : "none",
-            borderRadius:20, padding:"7px 18px",
-            color: wallet ? "#00d4ff" : "#070d1a",
-            fontWeight:700, fontSize:13, cursor: connectingWallet ? "wait" : "pointer", opacity: connectingWallet ? 0.7 : 1, fontFamily:"inherit"
-          }}>
-            {connectingWallet ? "Connecting..." : wallet ? truncate(wallet) : "Connect Wallet"}
-          </button>
+          <WalletMenu key={wallet || "offline"} wallet={wallet} connecting={connectingWallet}
+            connect={connectWallet} disconnect={disconnectWallet}/>
         </div>
       </header>
 
@@ -505,7 +561,7 @@ export default function SafeFiApp() {
         {(tab==="claims" || tab==="protect") && <ClaimTracker key={[tab,wallet,purchase].join(":")} personal={tab==="protect"}
           purchaseHash={purchase} wallet={wallet} connectWallet={connectWallet} connecting={connectingWallet}
           onBuy={()=>goTo("buy")} onConnect={()=>goTo("protect")} onReport={hash=>goTo("submit-claim",hash)} />}
-        {tab==="submit-claim" && <ClaimForm key={purchase || "choose"} wallet={wallet} connectWallet={connectWallet} connecting={connectingWallet}
+        {tab==="submit-claim" && <ClaimForm key={[purchase,signOutCount].join(":")} wallet={wallet} connectWallet={connectWallet} connecting={connectingWallet}
           getProvider={getInjectedProvider} ensureNetwork={ensureBscTestnet} purchaseHash={purchase}
           onTrack={hash=>goTo("claims",hash)} onBuy={()=>goTo("buy")} />}
         {tab==="claims" && <details className="ct-evidence"><summary>Testnet evidence and earlier validation results</summary><ClaimsTab onTrack={()=>goTo("protect")} /></details>}
@@ -522,8 +578,8 @@ export default function SafeFiApp() {
             <a href="#partner/dashboard" aria-current={purchase?"page":undefined}>Partner dashboard</a>
           </nav>
           <div className="dev-entry"><a href="#developers">Developer Integration Centre →</a> &nbsp; <a href="#developers/embeds">Badges &amp; widget →</a></div>
-          {purchase?<PartnerDashboard key={purchase} initialToken={purchase==="dashboard"?"":purchase} wallet={wallet} connect={connectWallet} connecting={connectingWallet} getProvider={getInjectedProvider} ensureNetwork={ensureBscTestnet}/>:
-            <PartnerForm wallet={wallet} connect={connectWallet} connecting={connectingWallet} getProvider={getInjectedProvider} ensureNetwork={ensureBscTestnet}/>}
+          {purchase?<PartnerDashboard key={[purchase,signOutCount].join(":")} initialToken={purchase==="dashboard"?"":purchase} wallet={wallet} connect={connectWallet} connecting={connectingWallet} getProvider={getInjectedProvider} ensureNetwork={ensureBscTestnet}/>:
+            <PartnerForm key={signOutCount} wallet={wallet} connect={connectWallet} connecting={connectingWallet} getProvider={getInjectedProvider} ensureNetwork={ensureBscTestnet}/>}
         </>}
         {tab==="contracts" && <ContractsTab />}
         {tab==="admin" && <AdminDashboard key={wallet || "locked"} wallet={wallet} connect={connectWallet} connecting={connectingWallet}
@@ -806,7 +862,7 @@ function VerificationCentre({ wallet, token }) {
     <h1 style={{ fontSize:30, color:"#f1f5f9", marginBottom:8 }}>Verification Centre</h1>
     <p style={{ color:"#94a3b8", lineHeight:1.7, marginBottom:22 }}>Check the on-chain evidence before relying on a testnet claim. This page links to public records; it does not certify that a project is safe, audited, or eligible for payment.</p>
     <PartnerDirectory key={token||"directory"} token={token}/>
-    {wallet && <p style={{ color:"#00d4ff", marginBottom:18 }}>Connected wallet: {wallet}</p>}
+    {wallet && <p style={{ color:"#00d4ff", marginBottom:18, overflowWrap:"anywhere" }}>Connected wallet: {wallet}</p>}
     <CoverageLookup/>
     <div style={{ display:"grid", gridTemplateColumns:"repeat(auto-fit,minmax(260px,1fr))", gap:16 }}>
       {items.map(([title, href, detail]) => <Card key={title} accent="#00d4ff"><h2 style={{ color:"#e2e8f0", fontSize:17, marginBottom:10 }}>{title}</h2><p style={{ color:"#94a3b8", fontSize:13, lineHeight:1.6, marginBottom:14 }}>{detail}</p><a href={href} target="_blank" rel="noreferrer" style={{ color:"#00d4ff", fontSize:13 }}>Inspect on BscScan ↗</a></Card>)}
@@ -838,6 +894,11 @@ function NotificationsCentre({ items }) {
 // TESTNET PURCHASE TAB
 // ═══════════════════════════════════════════════════════════
 function BuyProtectedTab({ wallet, connectWallet, notify, onTrack, initialAmount }) {
+  const activeCheckout = useRef(false);
+  useEffect(() => {
+    activeCheckout.current = true;
+    return () => { activeCheckout.current = false; };
+  }, []);
   const explorer = "https://testnet.bscscan.com";
   const short = (address) => `${address.slice(0, 8)}…${address.slice(-6)}`;
   const [amount, setAmount] = useState(initialAmount||"10");
@@ -888,6 +949,7 @@ function BuyProtectedTab({ wallet, connectWallet, notify, onTrack, initialAmount
       if(active?.toLowerCase()!==wallet.toLowerCase() || Number(await provider.request({method:"eth_chainId"}))!==97)
         throw Error("Wallet changed.");
     }
+    if (!activeCheckout.current) return;
     const hash = await provider.request({ method:"eth_sendTransaction", params:[{ from:wallet, to, data }] });
     setTxHash(hash); setStatus(`${label} submitted. Waiting for confirmation…`);
     for (let i = 0; i < 60; i++) {
