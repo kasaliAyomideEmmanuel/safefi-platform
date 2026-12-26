@@ -1,0 +1,118 @@
+import { Interface, formatUnits, getAddress, isAddress, isHexString, parseUnits, ZeroAddress } from "ethers";
+import { pilot } from "./claim-index.mjs";
+import { registryABI } from "./coverage-service.mjs";
+import { guardian, handoff, recommendation } from "./admin-policy.mjs";
+import { same, types, windowSeconds } from "./claim-request.mjs";
+
+export const monitors=[guardian,"0xD3205Df9f1dBee121fEE5e5CCE22E127062719f9","0x43E08A6CF4466AaC2E806c05d65ee8D6B781f5Da"];
+export const questions={
+  delivery:"Which transfer failed? Include the time, what you expected, and what arrived. Link the relevant transaction if available.",
+  amount:"What amount did you expect and what did you receive? Include the token name and supporting records.",
+  incident:"What happened after purchase? Describe when it occurred and provide verifiable evidence of the loss."
+};
+export function caseAccount(role,wallet,roster=monitors){
+  if(!["monitor","claimant"].includes(role)||!isAddress(wallet)||getAddress(wallet)===ZeroAddress)return null;
+  if(role==="monitor"&&!roster.some(m=>same(wallet,m)))return null;
+  return {role,wallet:getAddress(wallet)};
+}
+export function caseMessage(origin,identity,nonce,issued){
+  return [new URL(origin).host+" wants you to sign in with your Ethereum account:",identity.wallet,
+    identity.role==="monitor"?"Review assigned SafeFi claims and return cases for review. On-chain approvals require separate wallet transactions.":"Read your SafeFi claim updates and respond to evidence requests.",
+    "Role: "+identity.role,"Site: "+origin,"Network: BSC Testnet (97)","Nonce: "+nonce,
+    "Issued: "+new Date(issued*1000).toISOString(),"Session: 15 minutes. Signing in cannot transfer tokens."].join("\n");
+}
+export function assigned(row,roster=monitors){
+  return [...new Set(roster.map(a=>getAddress(a)))].filter(a=>!same(a,row.recipient)&&!same(a,row.buyer)).slice(0,2);
+}
+export const amountText=(n,d=6)=>formatUnits(n,d).replace(/\.0$/,"");
+export function investigate(report,row,now,history=[],roster=monitors){
+  const matched=!!row&&row.id===report.coverageId&&row.purchase.hash===report.purchaseHash&&same(row.recipient,report.recipient);
+  if(!matched)return {blocked:"Cannot verify the purchase and recipient.",checks:[],assigned:[]};
+  const end=row.purchase.time+windowSeconds, active=now<=end&&now>=row.purchase.time;
+  const within=report.incidentTime>=row.purchase.time&&report.incidentTime<=Math.min(now,end);
+  const net=row.gross-row.premium, capped=parseUnits(report.loss,6)<=net;
+  const delivered=row.output>0n, mismatch=report.category===types[0]&&delivered;
+  const lastRequest=history.findLastIndex(h=>h.to==="evidence"&&h.from!==h.to);
+  const reply=lastRequest>=0&&history.slice(lastRequest+1).some(h=>h.kind==="response"&&same(h.actor,report.recipient));
+  const output=row.partner===pilot.partnerToken?amountText(row.output)+" partner tokens":row.output.toString()+" base units";
+  const pair=assigned(row,roster);
+  const approvals=row.claims.flatMap(c=>c.approvals);
+  const conflict=approvals.some(a=>!pair.some(m=>same(m,a.monitor)))||row.claims.length>1;
+  const blocked=row.payout?"Payment already recorded.":!active?"Coverage window closed.":!within?"Incident outside the coverage window.":
+    !capped?"Reported loss exceeds the net purchase.":conflict?"Conflicting on-chain approval. Stop and review.":
+    pair.length!==2?"Two eligible monitors are unavailable.":mismatch&&!reply?"Request evidence of the failed transfer before recommending payment.":"";
+  const checks=[
+    ["Purchase and recipient","Receipt and transaction match",true],
+    ["Token delivery",output+" recorded",!mismatch],
+    ["Coverage window",active&&within?"Incident within 30 days · Window open":!active?"Window closed":"Check incident time",active&&within],
+    ["Loss check",report.loss+" of "+amountText(net)+" TestUSDC",capped],
+    ["Duplicate payment",row.payout?"Already paid":conflict?"Conflicting approval":approvals.length+" of 2 approvals · Unpaid",!row.payout&&!conflict]
+  ];
+  return {checks,assigned:pair,blocked,mismatch,reply,output,end,buyer:row.buyer,partner:row.partner};
+}
+
+export const settlementABI=new Interface([
+  "function isMonitor(address) view returns(bool)",
+  "function hasAttested(bytes32,address) view returns(bool)",
+  "function payoutToken() view returns(address)",
+  "function purchaseRegistry() view returns(address)",
+  "function paymentToken() view returns(address)",
+  "function paused() view returns(bool)",
+  "function usedCoverage(bytes32) view returns(bool)",
+  "function balanceOf(address) view returns(uint256)",
+  "function claims(bytes32) view returns(bytes32 coverageId,bytes32 incidentHash,address recipient,uint256 amount,uint64 incidentTime,uint8 approvals,bool paid)",
+  "function attestClaim(bytes32,bytes32,address,uint256,bytes32,uint64)"
+]);
+
+// The browser builds the call from the reviewed terms, never from server-supplied calldata.
+export async function prepareApproval(provider,account,proposal){
+  const {report,amount,packet,buyer,assigned:pair}=proposal;
+  const target=pilot.usdtClaimSettlement;
+  const fail=message=>{throw Error(message);};
+  if(!isAddress(account)||!isAddress(buyer)||!isAddress(report.recipient)||!isHexString(report.coverageId,32)||
+     !isHexString(report.purchaseHash,32)||!recommendation(amount,report.loss,parseUnits(report.loss,6))||
+     pair.length!==2||assigned({recipient:report.recipient,buyer}).length!==2||
+     !assigned({recipient:report.recipient,buyer}).every((m,i)=>same(m,pair[i]))||
+     same(account,buyer)||same(account,report.recipient)||!pair.some(m=>same(m,account)))
+    fail("This wallet cannot approve this claim.");
+  const args=handoff(report,amount);
+  // Monitor views contain the original incident commitment, not the private narrative.
+  if(!isHexString(packet?.incidentHash,32))fail("Missing incident commitment.");
+  args.incidentHash=packet.incidentHash;
+  if(!Object.entries(args).every(([key,v])=>packet[key]===v))fail("The claim details changed. Reload the case.");
+  const rpc=(method,params=[])=>provider.request({method,params});
+  const check=async()=>{
+    const [chain,accounts]=await Promise.all([rpc("eth_chainId"),rpc("eth_accounts")]);
+    if(Number(chain)!==97||!same(accounts?.[0],account))fail("Select your monitor wallet on BSC Testnet.");
+  };
+  await check();
+  const raw=await rpc("eth_call",[{to:pilot.purchaseCoverageRegistry,
+    data:registryABI.encodeFunctionData("receipts",[args.coverageId])},"latest"]);
+  const receipt=registryABI.decodeFunctionResult("receipts",raw);
+  if(!same(receipt.purchaser,buyer)||!same(receipt.recipient,args.recipient)||receipt.paymentToken!==pilot.testUSDC||
+    !receipt.timestamp||receipt.timestamp>BigInt(args.incidentTime)||BigInt(args.incidentTime)>receipt.timestamp+BigInt(windowSeconds)||
+    receipt.purchasePayment!==receipt.grossPayment-receipt.premiumPayment||parseUnits(report.loss,6)>receipt.purchasePayment)
+    fail("The purchase registry does not match the proposed claim.");
+  const call=async(name,params=[],to=target)=>{
+    const result=await rpc("eth_call",[{to,data:settlementABI.encodeFunctionData(name,params)},"latest"]);
+    return settlementABI.decodeFunctionResult(name,result);
+  };
+  const id=args.claimId;
+  const [[authorized],[used],[paused],[prior],[token],[registry],[payment],state,[cash],...votes]=await Promise.all([
+    call("isMonitor",[account]),call("usedCoverage",[args.coverageId]),call("paused"),call("hasAttested",[id,account]),
+    call("payoutToken"),call("purchaseRegistry"),call("paymentToken"),call("claims",[id]),
+    call("balanceOf",[target],pilot.testUsdt),...monitors.map(m=>call("hasAttested",[id,m]))
+  ]);
+  if(!authorized||used||paused||prior||state.paid||token!==pilot.testUsdt||registry!==pilot.purchaseCoverageRegistry||payment!==pilot.testUSDC||
+     cash<BigInt(args.amount))fail("Approval unavailable. Check the monitor, payout balance and settlement status.");
+  const count=Number(state.approvals);
+  if(count!==proposal.approvals||count>1||votes.filter(v=>v[0]).length!==count||
+     votes.some(([v],i)=>v&&!pair.some(m=>same(m,monitors[i])))||
+     (count&&(state.coverageId!==args.coverageId||state.incidentHash!==args.incidentHash||!same(state.recipient,args.recipient)||
+     state.amount!==BigInt(args.amount)||state.incidentTime!==BigInt(args.incidentTime))))fail("Another approval or different terms were found. Refresh the case.");
+  const tx={from:account,to:target,value:"0x0",data:settlementABI.encodeFunctionData("attestClaim",
+    [id,args.coverageId,args.recipient,args.amount,args.incidentHash,args.incidentTime])};
+  await rpc("eth_call",[tx,"latest"]);
+  await check();
+  return tx;
+}

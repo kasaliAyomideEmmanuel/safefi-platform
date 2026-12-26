@@ -182,7 +182,7 @@ async function setupAdmin(wallet=Wallet.createRandom()) {
   const login=async(fields={},c=cookie)=>send("login",{...challenge,signature,...fields},"",c);
   const {token}=await (await login()).json();
   const ask=(action,fields={})=>send(action,fields,token);
-  const change=(revision,to,fields={})=>ask("review",{coverageId:openRow.id,revision,to,note:"Test-only review reason",...fields});
+  const change=(revision,to,fields={})=>ask("review",{coverageId:openRow.id,revision,to,note:"Test-only review reason",brief:"Test-only monitor summary",...fields});
   return {env,ask,change,send,token,login,challenge};
 }
 test("admin APIs protect every private operation, reject cross-site requests and use no-store",async()=>{
@@ -220,7 +220,7 @@ test("one-use guardian login rejects wrong signatures, browser mismatch, expiry 
   assert.equal((await signedIn.ask("queue")).status,401);
 });
 test("admin reviews preserve original claims, keep notes private and identify each change",async()=>{
-  const {env,ask,change}=await setupAdmin();
+  const {env,ask,change,send}=await setupAdmin();
   const original=JSON.stringify([...env.reports.data]);
   const q=await (await ask("queue")).json();
   assert.equal(q.rows.length,1);assert.equal(q.rows[0].status,"received");
@@ -235,7 +235,8 @@ test("admin reviews preserve original claims, keep notes private and identify ea
   assert.deepEqual(concurrent.map(x=>x.status).sort(),[200,409]);
   assert.equal((await change(0,"received")).status,409);
   assert.equal((await change(1,"evidence")).status,200);
-  assert.equal((await change(2,"review")).status,200);
+  const owner=await signIntoCases(send,"claimant",recipient);
+  assert.equal((await owner("caseReply",{coverageId:openRow.id,revision:2,note:"Additional evidence for test review"})).status,200);
   assert.equal((await change(3,"ready",{amount:"5"})).status,400);
   const ready=await (await change(3,"ready",{amount:"1.1",actor:other})).json();
   assert.equal(ready.history[3].actor,env.admin);assert.equal(ready.history[3].from,"review");
@@ -265,6 +266,130 @@ test("self-recommendation, stale claims, damaged signatures and offline storage 
   assert.equal((await change(1,"closed")).status,503);
   [...env.reports.data.values()][0].data.report.loss="1.0";
   assert.equal((await ask("queue")).status,503);
+});
+
+import { caseMessage, investigate, assigned, prepareApproval, settlementABI, monitors } from "./review-centre.mjs";
+async function signIntoCases(send,role,signer){
+  const identity={role,wallet:signer.address};
+  const response=await send("caseChallenge",identity);
+  assert.equal(response.status,200);
+  const cookie=response.headers.get("set-cookie").split(";")[0];
+  const challenge=await response.json();
+  const signature=await signer.signMessage(caseMessage(origin,identity,challenge.nonce,challenge.issued));
+  const login=()=>send("caseLogin",{...identity,...challenge,signature},"",cookie);
+  const session=await (await login()).json();
+  assert.ok(session.token);
+  assert.equal((await login()).status,401);
+  return (action,extra={})=>send(action,extra,session.token);
+}
+const caseId={coverageId:openRow.id};
+test("delivery disputes block handoff until evidence arrives and unrelated accounts cannot read private notes",async()=>{
+  const {ask,send,change}=await setupAdmin();
+  const self=await signIntoCases(send,"claimant",recipient);
+  const stranger=await signIntoCases(send,"claimant",Wallet.createRandom());
+  assert.equal((await ask("caseQueue")).status,401);
+  assert.equal((await self("queue")).status,401);
+  assert.equal((await self("portalView")).status,401);
+  assert.equal((await self("casePrepare",{...caseId,revision:0})).status,403);
+  assert.deepEqual((await (await stranger("caseQueue")).json()).rows,[]);
+  assert.equal((await stranger("caseRead",caseId)).status,404);
+  assert.equal((await send("caseChallenge",{role:"monitor",wallet:recipient.address})).status,403);
+  const audit=(await (await ask("detail",caseId)).json()).analysis;
+  assert.equal(audit.mismatch,true);
+  assert.equal(audit.output,"9.8901 partner tokens");
+  assert.match(audit.blocked,/evidence/);
+  await change(0,"review");
+  assert.equal((await change(1,"ready",{amount:"1"})).status,409);
+  await change(1,"evidence",{question:"delivery"});
+  const inbox=await (await self("caseRead",caseId)).text();
+  assert.match(inbox,/Which transfer failed/);
+  assert.doesNotMatch(inbox,/review reason|signature|mock purchase|incidentHash/);
+  const answer={...caseId,revision:2,note:"My transfer failed after the original purchase."};
+  assert.equal((await stranger("caseReply",answer)).status,404);
+  assert.equal((await self("caseReply",{...answer,link:"javascript:bad"})).status,400);
+  const double=await Promise.all([self("caseReply",answer),self("caseReply",answer)]);
+  assert.deepEqual(double.map(d=>d.status).sort(),[200,409]);
+  assert.equal((await (await ask("detail",caseId)).json()).history.at(-1).kind,"response");
+  await change(3,"evidence",{question:"delivery"});
+  await change(4,"review");
+  assert.equal((await change(5,"ready",{amount:"1"})).status,409);
+  assert.equal((await self("caseLogout")).status,200);
+  assert.equal((await self("caseQueue")).status,401);
+});
+async function readyCase(){
+  const auth=await setupAdmin(),m1=Wallet.createRandom(),m2=Wallet.createRandom();
+  auth.env.monitors=[recipient.address,m1.address,m2.address];
+  const self=await signIntoCases(auth.send,"claimant",recipient);
+  await auth.change(0,"review");await auth.change(1,"evidence");
+  await self("caseReply",{...caseId,revision:2,note:"A separate follow-up transfer did not arrive."});
+  assert.equal((await auth.change(3,"ready",{amount:"1.1"})).status,200);
+  return {...auth,self,m1,m2,call:await signIntoCases(auth.send,"monitor",m1)};
+}
+test("assigned monitor access excludes recipient, isolates summaries and invalidates returned proposals",async()=>{
+  const {env,ask,send,self,call}=await readyCase();
+  const owner=await signIntoCases(send,"monitor",recipient);
+  assert.equal((await owner("caseRead",caseId)).status,404);
+  assert.deepEqual((await (await owner("caseQueue")).json()).rows,[]);
+  assert.equal((await call("queue")).status,401);
+  assert.equal((await call("portalView")).status,401);
+  const view=await (await call("caseRead",caseId)).text();
+  assert.match(view,/monitor summary/);
+  assert.doesNotMatch(view,/review reason|mock purchase|follow-up transfer|signature/);
+  assert.doesNotMatch(await (await self("caseRead",caseId)).text(),/monitor summary|review reason/);
+  const params={...caseId,revision:4,note:"Check the time of the transfer before signing."};
+  assert.equal((await call("casePrepare",params)).status,200);
+  assert.equal((await call("casePrepare",{...params,revision:1})).status,409);
+  assert.equal((await call("caseReturn",params)).status,200);
+  assert.equal((await call("casePrepare",params)).status,404);
+  assert.equal((await (await ask("detail",caseId)).json()).summary.status,"review");
+  env.now+=sessionTTL;
+  assert.equal((await call("caseQueue")).status,401);
+});
+test("paused, paid, conflicted, expired or unavailable cases never return a signing authorization",async()=>{
+  const {env,call}=await readyCase();
+  for(const patch of [{paused:true},{row:{...openRow,payout:{amount:1n,hash:openRow.purchase.hash}}},{time:at-181},
+    {row:{...openRow,purchase:{...openRow.purchase,time:at-windowSeconds-2}}},
+    {row:{...openRow,claims:[{id:"other",approvals:[{monitor:recipient.address}]}]}}]){
+    env.lookup=async()=>({row:openRow,block:checkpoint.block,time:at,paused:false,...patch});
+    assert.equal((await call("casePrepare",{...caseId,revision:4})).status,409);
+  }
+  env.lookup=async()=>{throw Error("offline");};
+  assert.equal((await call("casePrepare",{...caseId,revision:4})).status,503);
+  const split={...openRow,buyer:monitors[0],recipient:monitors[1]};
+  assert.deepEqual(assigned(split),[monitors[2]]);
+  assert.match(investigate({...details,recipient:split.recipient,category:types[1]},split,at).blocked,/Two eligible/);
+});
+test("browser checks the settlement contract and selected signer before preparing either approval",async()=>{
+  const terms=handoff(details,"1.1"), w=monitors[0];
+  const proposal={report:details,amount:"1.1",packet:terms,buyer:openRow.buyer,assigned:assigned(openRow),approvals:0};
+  let network="0x61",vote=false,amount=1100000n,simulated=0,purchaser=openRow.buyer;
+  const provider={async request({method,params}){
+    if(method==="eth_chainId")return network;
+    if(method==="eth_accounts")return [w];
+    assert.equal(method,"eth_call");
+    if(params[0].to===pilot.purchaseCoverageRegistry){
+      assert.equal(registryABI.parseTransaction(params[0]).args[0],terms.coverageId);
+      return registryABI.encodeFunctionResult("receipts",[openRow.partner,pilot.testUSDC,purchaser,
+        terms.recipient,openRow.gross,openRow.premium,openRow.gross-openRow.premium,openRow.output,openRow.purchase.time,openRow.purchase.block]);
+    }
+    const decoded=settlementABI.parseTransaction(params[0]);
+    if(decoded.name==="attestClaim"){simulated++;return "0x";}
+    const result={isMonitor:[true],usedCoverage:[false],paused:[false],hasAttested:[vote&&decoded.name==="hasAttested"&&decoded.args[1]===monitors[2]],
+      payoutToken:[pilot.testUsdt],paymentToken:[pilot.testUSDC],purchaseRegistry:[pilot.purchaseCoverageRegistry],balanceOf:[1100000n],
+      claims:[terms.coverageId,terms.incidentHash,terms.recipient,amount,terms.incidentTime,vote?1:0,false]};
+    return settlementABI.encodeFunctionResult(decoded.name,result[decoded.name]);
+  }};
+  const tx=await prepareApproval(provider,w,proposal);
+  assert.equal(tx.to,pilot.usdtClaimSettlement);assert.equal(tx.value,"0x0");
+  assert.equal(settlementABI.parseTransaction(tx).args[3],1100000n);
+  purchaser=w;await assert.rejects(prepareApproval(provider,w,proposal),/purchase registry/);
+  purchaser=openRow.buyer;
+  await assert.rejects(prepareApproval(provider,openRow.buyer,proposal));
+  network="0x38";await assert.rejects(prepareApproval(provider,w,proposal));
+  network="0x61";vote=true;await assert.rejects(prepareApproval(provider,w,proposal));
+  await prepareApproval(provider,w,{...proposal,approvals:1});
+  amount=1n;await assert.rejects(prepareApproval(provider,w,{...proposal,approvals:1}));
+  assert.equal(simulated,2);
 });
 
 test("the final purchase determines recipient, amount, time, identity and settlement status",async()=>{

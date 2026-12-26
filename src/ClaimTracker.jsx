@@ -222,6 +222,10 @@ export default function ClaimTracker({wallet,connectWallet,connecting,onBuy,pers
       </div>
     </div>
 
+    <nav className="rc-links" aria-label="Claims services">
+      <a href="#claims/inbox">My claim updates →</a>
+      <a href="#admin/monitors">Monitor centre →</a>
+    </nav>
     <div className="ct-controls">
       <div className="ct-tabs">
         <button aria-pressed={scope==="all"} onClick={()=>changeScope("all")}>All activity</button>

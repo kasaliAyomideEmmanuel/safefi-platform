@@ -3,6 +3,7 @@ import { hexlify, toUtf8Bytes, verifyMessage } from "ethers";
 import { guardian, signInMessage } from "./admin-policy.mjs";
 import { same } from "./claim-request.mjs";
 import { portalIdentity, portalMessage } from "./portal-policy.mjs";
+import { caseAccount, caseMessage } from "./review-centre.mjs";
 
 async function request(body,token) {
   const controller=new AbortController();
@@ -21,12 +22,12 @@ async function request(body,token) {
   } finally { clearTimeout(timer); }
 }
 
-export function useDashboardSession({wallet,getProvider,ensureNetwork,partner=false,contract=""}) {
+export function useDashboardSession({wallet,getProvider,ensureNetwork,partner=false,contract="",role=""}) {
   const [session,setSession]=useState(null), [problem,setProblem]=useState(""), [busy,setBusy]=useState(false);
   const active=useRef(null),version=useRef(0);
-  const signer=partner?wallet:guardian;
-  const authorized=partner?Boolean(wallet):same(wallet,guardian);
-  const logout=partner?"portalLogout":"logout";
+  const signer=partner||role?wallet:guardian;
+  const authorized=role?!!caseAccount(role,wallet):partner?Boolean(wallet):same(wallet,guardian);
+  const logout=role?"caseLogout":partner?"portalLogout":"logout";
   const revoke=()=>{
     version.current++;
     const prior=active.current;
@@ -47,7 +48,7 @@ export function useDashboardSession({wallet,getProvider,ensureNetwork,partner=fa
       window.removeEventListener("pagehide",hide);
       for(const event of ["accountsChanged","disconnect","chainChanged"]) provider?.removeListener?.(event,reset);
     };
-  },[getProvider,partner,wallet]);
+  },[getProvider,partner,wallet,role]);
   useEffect(()=>{
     if(!session) return;
     const expire=()=>{ if(Date.now()>=session.expires*1000) lock("Session expired. Sign in again."); };
@@ -61,7 +62,7 @@ export function useDashboardSession({wallet,getProvider,ensureNetwork,partner=fa
     const attempt=++version.current, current=()=>attempt===version.current;
     setBusy(true);setProblem("");
     try {
-      const project=partner?portalIdentity(wallet,contract.trim()):null;
+      const project=role?caseAccount(role,wallet):partner?portalIdentity(wallet,contract.trim()):null;
       if(partner && !project) throw Error("Enter the BSC Testnet token contract used in your application.");
       const provider=getProvider();
       if(!provider) throw Error("Open SafeFi in the MetaMask browser or install the browser extension.");
@@ -72,14 +73,14 @@ export function useDashboardSession({wallet,getProvider,ensureNetwork,partner=fa
         if(!current() || Number(chain)!==97 || !same(accounts?.[0],signer)) throw Error("Select the same signing account on BSC Testnet.");
       }
       await check();
-      const {nonce,issued}=await request(partner?{action:"portalChallenge",...project}:{action:"challenge"});
+      const {nonce,issued}=await request(role?{action:"caseChallenge",...project}:partner?{action:"portalChallenge",...project}:{action:"challenge"});
       if(!/^[0-9a-f]{64}$/.test(nonce) || !Number.isSafeInteger(issued)) throw Error("Invalid sign-in challenge.");
-      const message=partner?portalMessage(location.origin,project,nonce,issued):signInMessage(location.origin,guardian,nonce,issued);
+      const message=role?caseMessage(location.origin,project,nonce,issued):partner?portalMessage(location.origin,project,nonce,issued):signInMessage(location.origin,guardian,nonce,issued);
       await check();
       const signature=await provider.request({method:"personal_sign",params:[hexlify(toUtf8Bytes(message)),signer]});
       await check();
       if(!same(verifyMessage(message,signature),signer)) throw Error("The signature did not match the connected wallet.");
-      const result=await request({action:partner?"portalLogin":"login",...project,nonce,issued,signature});
+      const result=await request({action:role?"caseLogin":partner?"portalLogin":"login",...project,nonce,issued,signature});
       if(!current()) {request({action:logout},result.token).catch(()=>{});return;}
       result.project=project;
       active.current=result;
