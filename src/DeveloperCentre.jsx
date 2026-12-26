@@ -69,7 +69,6 @@ function Receipt({receipt:r}){
     <Reference label="Recipient" value={r.recipient}/>
     {r.payout&&<Reference label="Payout transaction" kind="tx" value={r.payout.transactionHash}/>}
     <div className="dc-actions"><a href={"#claims/"+r.transactionHash}>View claim history →</a><Copy label="Copy verification link" value={location.origin+"/#developers/verify/"+r.coverageId}/></div>
-    <details><summary>View JSON response</summary><Code title="HTTP 200 · application/json">{JSON.stringify(r,null,2)}</Code></details>
   </article>;
 }
 export function CoverageLookup({initial=""}){
@@ -205,7 +204,7 @@ function Api(){
     <p>Send one <code>lookup</code> value on <code>https://safefi.net</code>. Use a coverage ID or the original purchase transaction hash, each encoded as 0x plus 64 hex digits. Supply no extra parameters.</p>
     <div className="dc-actions">{Object.keys(requestExamples).map(k=><button key={k} aria-pressed={k===lang} onClick={()=>set(k)}>{k}</button>)}</div>
     <Code title={lang+" · request"}>{requestExamples[lang]}</Code>
-    <p><a href={"#developers/verify/"+samples[0][1]}>Run this example and inspect live JSON →</a></p>
+    <p><a href={"#developers/verify/"+samples[0][1]}>View the example receipt →</a></p>
     <h3>Response fields · version 1</h3>
     <dl className="dc-glossary">{[
       ["version, chainId, registry, settlement","Expect version 1, chain 97 and the pinned pilot addresses."],

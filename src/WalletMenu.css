@@ -1,0 +1,42 @@
+.sf-wallet { position:relative; }
+.sf-wallet button, .sf-wallet a {
+  display:flex; align-items:center; gap:9px; border:0; cursor:pointer;
+  font:inherit; font-size:14px; font-weight:600; text-decoration:none;
+}
+.sf-wallet .sf-wallet-trigger {
+  justify-content:center; min-height:40px; border-radius:24px; padding:8px 17px;
+  background:linear-gradient(135deg,#00d4ff,#00ff88); color:#070d1a;
+  font-weight:700; font-size:13px; white-space:nowrap;
+}
+.sf-wallet-trigger:disabled { opacity:.7; cursor:wait; }
+.sf-wallet .sf-wallet-trigger[aria-expanded] {
+  background:#0c2131; border:1px solid #1d5d73; color:#74e8ff; padding:8px 13px;
+  font-family:"DM Mono",monospace; font-weight:500;
+}
+.sf-wallet-dot { width:7px; height:7px; border-radius:50%; background:#00ed98; }
+.sf-wallet .sf-wallet-trigger[aria-expanded=true] { border-color:#43daf4; }
+.sf-wallet-trigger[aria-expanded=true] svg { transform:rotate(180deg); }
+.sf-wallet :is(button,a):focus-visible { outline:2px solid #75edff; outline-offset:2px; }
+#sf-wallet-panel {
+  position:absolute; top:calc(100% + 10px); right:0; width:min(302px,100vw - 32px);
+  max-height:calc(100dvh - 92px); overflow:auto; padding:7px; border-radius:16px;
+  background:#101d30; border:1px solid #2c425b; box-shadow:0 18px 42px #02071399;
+}
+.sf-wallet-account { padding:10px 12px 14px; margin-bottom:5px; border-bottom:1px solid #293b53; }
+.sf-wallet-account strong { font-size:14px; color:#f0f7ff; }
+.sf-wallet-account code {
+  display:block; margin-top:7px; font:13px/1.55 "DM Mono",monospace; color:#a9c3da;
+  overflow-wrap:anywhere; user-select:all; -webkit-user-select:all;
+}
+#sf-wallet-panel :is(button,a) {
+  width:100%; min-height:44px; border-radius:9px; padding:10px 12px;
+  background:transparent; color:#e3eefb; text-align:left; gap:12px;
+}
+#sf-wallet-panel svg { width:18px; flex:none; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
+#sf-wallet-panel .sf-wallet-disconnect { color:#ff9b9f; }
+#sf-wallet-panel :is(button,a):hover { background:#20344d; transform:none; }
+#sf-wallet-panel .sf-wallet-disconnect:hover { background:#3b2333; }
+@media(max-width:520px) {
+  .sf-wallet .sf-wallet-trigger[aria-expanded] { padding:8px 10px; gap:7px; font-size:12px; }
+  .sf-wallet .sf-wallet-trigger { min-height:44px; }
+}
