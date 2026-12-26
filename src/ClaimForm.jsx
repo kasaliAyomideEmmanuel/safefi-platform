@@ -136,6 +136,7 @@ export default function ClaimForm({wallet,connectWallet,connecting,getProvider,e
           <p>Submission does not guarantee a payout. The public tracker shows monitor approvals and mock payments. Your incident details stay out of that feed.</p>
           <div className="cf-actions">
             <button className="cf-primary" onClick={goBack}>Track this purchase →</button>
+            <a href="#claims/inbox">My claim updates →</a>
             <button className="cf-secondary" onClick={()=>choose("")}>Choose another purchase</button>
           </div>
         </> : <>

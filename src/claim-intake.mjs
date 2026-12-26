@@ -1,4 +1,6 @@
 import { verifyMessage } from "ethers";
+import { verifyPurchase } from "./coverage-service.mjs";
+import { investigate } from "./review-centre.mjs";
 import { advance, checkpoint, groupReceipts, logEndpoint, readEndpoint, rpcClient, verifyRows } from "./claim-index.mjs";
 import { normalize, reference, ReportError, same, statement, validateReceipt } from "./claim-request.mjs";
 
@@ -11,8 +13,12 @@ export async function lookupReceipt(saved, coverageId, now) {
   const row=groupReceipts(next.logs).find(r=>r.id===coverageId);
   if(!row) throw new ReportError("No finalized purchase found. Refresh the tracker and check your receipt.",409);
   let paused;
-  try { paused=await verifyRows([row],next.block,rpcClient(readEndpoint)); }
-  catch { paused=await verifyRows([row],next.block,rpcClient(logEndpoint)); }
+  const verify=async rpc=>{
+    const [state]=await Promise.all([verifyRows([row],next.block,rpc),verifyPurchase(row,next.block,rpc)]);
+    return state;
+  };
+  try { paused=await verify(rpcClient(readEndpoint)); }
+  catch { paused=await verify(rpcClient(logEndpoint)); }
   return {row,block:next.block,time:next.time,paused};
 }
 
@@ -41,7 +47,8 @@ export async function handleReport(request,{origin,lookup,store,now=Math.floor(D
     const key=ref+"-"+row.id.slice(18)+".json";
     const receivedAt=new Date(now*1000).toISOString();
     const record={reference:ref,status:"received",receivedAt,network:"BSC Testnet",block,
-      report,signature:body.signature,origin,partnerToken:row.partner,verifiedRecipient:signer};
+      report,signature:body.signature,origin,partnerToken:row.partner,verifiedRecipient:signer,
+      investigation:investigate(report,row,Math.max(now,time))};
     // A conditional write serializes concurrent requests for the same receipt.
     const {modified}=await store.setJSON(key,record,{onlyIfNew:true});
     if(modified) return respond(201,{reference:ref,receivedAt,duplicate:false});

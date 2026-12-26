@@ -8,6 +8,7 @@ import ClaimForm from "./ClaimForm.jsx";
 import PartnerDashboard from "./PartnerDashboard.jsx";
 import DeveloperCentre, { CoverageLookup } from "./DeveloperCentre.jsx";
 import AdminDashboard from "./AdminDashboard.jsx";
+import ReviewCentre from "./ReviewCentre.jsx";
 import { pilot } from "./claim-index.mjs";
 import { PartnerDirectory, PartnerForm, usePartnerGate } from "./PartnerPublic.jsx";
 import { checkPilot } from "./partner-route.mjs";
@@ -305,6 +306,8 @@ function isDisconnected() {
 
 export default function SafeFiApp() {
   const readPage = () => {
+    if(window.location.hash==="#admin/monitors")return {tab:"monitor"};
+    if(window.location.hash==="#claims/inbox")return {tab:"claimant"};
     if (["#admin","#admin/partners"].includes(window.location.hash)) return {tab:"admin"};
     if(window.location.hash==="#partner")return {tab:"partner"};
     if(window.location.hash==="#pools")return {tab:"pools"};
@@ -480,6 +483,7 @@ export default function SafeFiApp() {
   const pools = liveData || { protection:null, operational:null, yield:null, ecosystem:null, recovery:null };
   const poolStatus = loadingLive && !liveData ? "Loading…" : "Unavailable";
 
+  const activeTab=["submit-claim","monitor","claimant"].includes(tab)?"claims":tab;
   const tabs = [
     { id:"overview", label:"Overview", icon:"⬡" },
     { id:"pools",    label:"Pools",    icon:"◈" },
@@ -544,10 +548,10 @@ export default function SafeFiApp() {
       {/* ── NAV ── */}
       <div className="sf-nav" style={{ display:"flex", gap:2, padding:"0 28px", borderBottom:"1px solid rgba(255,255,255,0.05)", overflowX:"auto", position:"relative", zIndex:1 }}>
         {tabs.map(t=>(
-          <button key={t.id} aria-current={(tab==="submit-claim"?"claims":tab)===t.id?"page":undefined} onClick={()=>goTo(t.id)} style={{
-            background: (tab==="submit-claim"?"claims":tab)===t.id ? "rgba(0,212,255,0.08)" : "transparent",
-            border:"none", borderBottom: (tab==="submit-claim"?"claims":tab)===t.id ? "2px solid #00d4ff" : "2px solid transparent",
-            color: (tab==="submit-claim"?"claims":tab)===t.id ? "#00d4ff" : "#9bafc6",
+          <button key={t.id} aria-current={activeTab===t.id?"page":undefined} onClick={()=>goTo(t.id)} style={{
+            background: activeTab===t.id ? "rgba(0,212,255,0.08)" : "transparent",
+            border:"none", borderBottom: activeTab===t.id ? "2px solid #00d4ff" : "2px solid transparent",
+            color: activeTab===t.id ? "#00d4ff" : "#9bafc6",
             padding:"12px 18px", cursor:"pointer", fontFamily:"inherit",
             fontSize:13, fontWeight:600, whiteSpace:"nowrap", transition:"all 0.2s"
           }}>{t.label}</button>
@@ -556,6 +560,7 @@ export default function SafeFiApp() {
 
       {/* ── CONTENT ── */}
       <main className="sf-main" style={{ padding:"28px", position:"relative", zIndex:1, maxWidth:1360, margin:"0 auto" }}>
+        {["monitor","claimant"].includes(tab)&&<ReviewCentre key={tab+":"+wallet} role={tab} wallet={wallet} connect={connectWallet} connecting={connectingWallet} getProvider={getInjectedProvider} ensureNetwork={ensureBscTestnet}/>}
         {tab==="overview"  && <OverviewTab pools={pools} poolStatus={poolStatus} poolError={poolError} loadingLive={loadingLive} refreshPools={fetchLiveData} onTrack={()=>goTo("claims")} onPartnerApply={()=>goTo("partner")} />}
         {tab==="pools"     && <PoolsTab pools={pools} poolStatus={poolStatus} poolError={poolError} loadingLive={loadingLive} refreshPools={fetchLiveData} />}
         {(tab==="claims" || tab==="protect") && <ClaimTracker key={[tab,wallet,purchase].join(":")} personal={tab==="protect"}
@@ -886,6 +891,7 @@ function RecoveryCentre({ onTrack, onReport }) {
 function NotificationsCentre({ items }) {
   return <div style={{ animation:"fadeUp 0.4s ease" }}>
     <h1 style={{ fontSize:30, color:"#f1f5f9", marginBottom:8 }}>Notifications</h1>
+    <a className="rc-inbox-link" href="#claims/inbox">My claim updates · Sign in to see decisions and evidence requests →</a>
     <p style={{ color:"#94a3b8", lineHeight:1.7, marginBottom:22 }}>Recent messages from this browser are saved on this device. These are interface notices, not on-chain alerts or a monitored incident feed.</p>
     {items.length === 0 ? <Card accent="#00d4ff"><p style={{ color:"#94a3b8" }}>No notifications yet.</p></Card> : items.map((item, index) => <div key={`${item.at}-${index}`} style={{ background:"#0f172a", border:`1px solid ${item.color}33`, borderRadius:12, padding:16, marginBottom:10 }}><div style={{ color:item.color, fontSize:13, marginBottom:6 }}>{item.msg}</div><time style={{ color:"#64748b", fontSize:11 }}>{new Date(item.at).toLocaleString()}</time></div>)}
   </div>;

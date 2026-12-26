@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { formatUnits } from "ethers";
-import { guardian, handoff, moves, recommendation, statuses } from "./admin-policy.mjs";
+import { guardian, moves, recommendation, statuses } from "./admin-policy.mjs";
+import { Findings } from "./ReviewCentre.jsx";
+import { questions } from "./review-centre.mjs";
 import { same, windowSeconds } from "./claim-request.mjs";
 import { useTracker } from "./ClaimTracker.jsx";
 import "./AdminDashboard.css";
@@ -37,6 +39,7 @@ export default function AdminDashboard({wallet,connect,connecting,getProvider,en
   if(session && authorized) return <>
     <nav className="pm-nav" aria-label="Admin sections">
       <a href="#admin" aria-current={area==="claims"?"page":undefined}>Claim reviews</a>
+      <a href="#admin/monitors">Monitor centre</a>
       <a href="#admin/partners" aria-current={area==="partners"?"page":undefined}>Partner management</a>
     </nav>
     {area==="partners" ? <PartnerBoard api={api} exit={()=>lock()} expires={session.expires} getProvider={getProvider}/> :
@@ -57,7 +60,7 @@ export default function AdminDashboard({wallet,connect,connecting,getProvider,en
           <Icon name={wallet?"lock":"wallet"}/>{busy?"Waiting for signature…":connecting?"Connecting…":wallet?"Sign in to review":"Connect guardian wallet"}</button>}
         <small>On mobile, open safefi.net in MetaMask’s browser.</small>
       </div>
-      <a href="#claims">Go to public claim tracker →</a>
+      <div className="rc-links"><a href="#claims">Public tracker →</a><a href="#admin/monitors">Monitor centre →</a></div>
     </div>
   </section>;
 }
@@ -144,13 +147,13 @@ function CasePanel({item,api,update,busy,synced,receipt,offline,paused}) {
   const [detail,setDetail]=useState(null),[problem,setProblem]=useState(""),[notice,setNotice]=useState("");
   const [note,setNote]=useState(""),[amount,setAmount]=useState(""),[to,setTo]=useState("");
   const [saving,setSaving]=useState(false),[reload,setReload]=useState(0);
-  const [copied,setCopied]=useState(false);
+  const [brief,setBrief]=useState(""),[question,setQuestion]=useState("incident");
   useEffect(()=>{
     let live=true;
-    setProblem("");setDetail(null);setNotice("");setCopied(false);
+    setProblem("");setDetail(null);setNotice("");setBrief("");setNote("");setAmount("");
     api({action:"detail",coverageId:item.coverageId}).then(data=>{
       if(!live) return;
-      setDetail(data);setTo(data.summary.status);
+      setDetail(data);setTo(data.summary.status);setQuestion(data.analysis?.mismatch?"delivery":"incident");
     }).catch(e=>{if(live)setProblem(e.message);});
     return ()=>{live=false;};
   },[item.coverageId,synced,reload]);
@@ -161,20 +164,19 @@ function CasePanel({item,api,update,busy,synced,receipt,offline,paused}) {
   const matches=receipt && receipt.purchase.hash===report.purchaseHash && same(receipt.recipient,report.recipient);
   const expired=matches && Date.now()/1000>receipt.purchase.time+windowSeconds;
   const approvals=matches ? Math.max(0,...receipt.claims.map(c=>c.approvals.length)):0;
-  const blocked=offline || !matches?"Wait for a verified receipt.":receipt.payout?"Already paid.":expired?"The 30-day window has closed.":paused?"Settlement is paused.":same(guardian,report.recipient)?"You cannot recommend your own claim.":"";
+  const audit=detail.analysis;
+  const blocked=offline || !matches||!audit?"Wait for a verified receipt.":receipt.payout?"Already paid.":expired?"The 30-day window has closed.":paused?"Settlement is paused.":same(guardian,report.recipient)||same(guardian,receipt.buyer)?"You cannot recommend your own purchase.":audit.blocked;
   const proposing=to==="ready" && from!=="ready";
   const proposed=matches && recommendation(amount,report.loss,receipt.gross-receipt.premium);
-  const packet=from==="ready" && last?.amount && handoff(report,last.amount);
-  const other=packet && receipt?.claims.some(c=>c.id!==packet.claimId);
   const reloadCase=()=>{setReload(x=>x+1);setAmount("");};
   async function save(e) {
     e.preventDefault();
     if(saving || busy) return;
     setSaving(true);setProblem("");setNotice("");
     try {
-      const result=await api({action:"review",coverageId:report.coverageId,revision:summary.revision,to,note,amount});
-      setDetail(result);update(result.summary);setNote("");setAmount("");setCopied(false);
-      setNotice("Saved in the private review history.");
+      const result=await api({action:"review",coverageId:report.coverageId,revision:summary.revision,to,note,amount,question,brief});
+      setDetail({...result,analysis:audit});update(result.summary);setNote("");setAmount("");setBrief("");
+      setNotice(from===to?"Private note saved.":"Review saved. The claimant can see the new status in My claim updates.");
     } catch(err) {setProblem(err.message);}
     finally {setSaving(false);}
   }
@@ -189,6 +191,7 @@ function CasePanel({item,api,update,busy,synced,receipt,offline,paused}) {
       <div><small>On-chain payment{offline?" · last seen":""}</small><b>{!matches?"Unavailable":receipt.payout?<a href={scan+"/tx/"+receipt.payout.hash} target="_blank" rel="noreferrer">{formatUnits(receipt.payout.amount,6)} TestUSDT ↗</a>:expired?"Window closed":"Unpaid"}</b></div>
     </div>
     <h3>Incident report</h3><p className="ad-note" dir="auto">{report.description}</p>
+    <Findings audit={audit} block={audit?.block}/>
     {report.evidence && <div className="ad-evidence"><small>External evidence from claimant · unverified</small><a target="_blank" rel="noopener noreferrer nofollow" href={report.evidence}>{report.evidence} ↗</a></div>}
     <details><summary>Purchase &amp; verification</summary>
       <dl>{[["Recipient",report.recipient],["Coverage ID",report.coverageId],["Purchase",report.purchaseHash]].map(([label,v])=>
@@ -199,16 +202,15 @@ function CasePanel({item,api,update,busy,synced,receipt,offline,paused}) {
       {matches && receipt.claims.map(claim=><div key={claim.id}><small>On-chain claim</small><code>{claim.id}</code>
         {claim.approvals.map(a=><p key={a.hash}><a href={scan+"/tx/"+a.hash} target="_blank" rel="noreferrer">{short(a.monitor)} · {date(a.time*1000)} ↗</a></p>)}</div>)}
     </details>
-    {packet && <div className="ad-handoff">
-      <h3>Monitor handoff · {last.amount} TestUSDT</h3>
-      {blocked || other ? <p>{blocked || "A different on-chain claim exists. Check the transaction first."}</p>:
-        <><p>Both monitors must check these details independently. The second matching on-chain approval pays the recipient. Amounts below use six-decimal token units.</p>
-        <details><summary>View contract arguments</summary><pre>{JSON.stringify(packet,null,2)}</pre></details>
-        <button onClick={async()=>{try {await navigator.clipboard.writeText(JSON.stringify(packet,null,2));setCopied(true);} catch {setProblem("Open the contract arguments and copy them manually.");}}}>{copied?"Copied":"Copy monitor details"}</button></>}
+    {from==="ready" && <div className="ad-handoff">
+      <h3>Monitor review · {last.amount} TestUSDT</h3>
+      {last.assigned?<><p>{last.brief}</p><small>Assigned to {last.assigned.map(short).join(" / ")}</small>
+        <a href="#admin/monitors">Open monitor centre →</a></>:<p>Reopen and recommend again to assign eligible monitors.</p>}
     </div>}
     <form onSubmit={save}>
       <h3>Record review</h3>
-      <p>Changes stay private. No message, approval or payment is sent.</p>
+      <p>The claimant sees status changes and evidence requests. Private notes stay with the guardian. Saving a review sends no payment.</p>
+      {approvals>0&&!receipt?.payout&&<p className="ad-warn">One approval is already on-chain. Reopening or closing stops further approvals on this site. You cannot replace the proposal or revoke that vote.</p>}
       <label>Next step<select value={to} onChange={e=>{setTo(e.target.value);setNotice("");setProblem("");}} disabled={saving}>
         <option value={from}>Add a note · {statuses[from]}</option>
         {moves[from].map(s=><option key={s} value={s}>{s==="review"?from==="received"?"Start review":"Reopen review":statuses[s]}</option>)}
@@ -216,6 +218,10 @@ function CasePanel({item,api,update,busy,synced,receipt,offline,paused}) {
       {proposing && <>{blocked || approvals ? <p className="ad-warn">{blocked || "Monitor approval has already started."}</p>:
         <label>Proposed payout in TestUSDT<input value={amount} inputMode="decimal" placeholder="0.00" disabled={saving} onChange={e=>setAmount(e.target.value)} required/>
           <small>Up to the reported loss or 100 TestUSDT, whichever is lower. Test tokens have no cash value.</small></label>}</>}
+      {proposing&&!blocked&&!approvals&&<label>Summary for the two assigned monitors<textarea required minLength={10} maxLength={800} rows={3} disabled={saving} value={brief} onChange={e=>setBrief(e.target.value)} placeholder="Explain the verified loss and supporting facts. Exclude personal details and private notes."/></label>}
+      {to==="evidence"&&from!==to&&<label>Question for the claimant<select value={question} onChange={e=>setQuestion(e.target.value)}>
+        <option value="delivery">Transfer details</option><option value="amount">Token amount</option><option value="incident">Incident evidence</option>
+      </select><p>{questions[question]}</p></label>}
       <label>Private reason or note<textarea value={note} onChange={e=>setNote(e.target.value)} minLength={5} maxLength={800} rows={3} required disabled={saving} placeholder="What did you check, and why? Leave out secrets and personal details."/></label>
       {problem && <div className="ad-error" role="alert">{problem} <button type="button" onClick={reloadCase}>Reload case</button></div>}
       {notice && <p role="status" className="ad-green">{notice}</p>}
@@ -226,7 +232,10 @@ function CasePanel({item,api,update,busy,synced,receipt,offline,paused}) {
     <ol className="ad-history">{[...history].reverse().map((entry,i)=><li key={history.length-i}>
       <b>{entry.from===entry.to?"Note added":statuses[entry.from]+" → "+statuses[entry.to]}</b>
       {entry.amount && <small>{entry.amount} TestUSDT proposed · Block {entry.block}</small>}
+      {entry.question&&<p>Requested · {questions[entry.question]}</p>}
+      {entry.kind&&<strong>{entry.kind==="response"?"Claimant response":"Monitor rejection"}</strong>}
       <p className="ad-note">{entry.note}</p>
+      {entry.link&&<a href={entry.link} target="_blank" rel="noreferrer">Evidence on BscScan ↗</a>}
       <small><a target="_blank" rel="noreferrer" href={scan+"/address/"+entry.actor}>{short(entry.actor)}</a> · {date(entry.at)}</small>
     </li>)}<li><b>Report received</b><small>{short(report.recipient)} · {date(summary.receivedAt)}</small></li></ol>
   </article>;

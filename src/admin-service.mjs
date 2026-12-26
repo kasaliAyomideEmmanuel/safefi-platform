@@ -2,7 +2,8 @@ import { createHash, randomBytes } from "node:crypto";
 import { applicantView, partnerAdmin } from "./partner-service.mjs";
 import { portalIdentity, portalMessage } from "./portal-policy.mjs";
 import { isHexString, verifyMessage } from "ethers";
-import { challengeTTL, guardian, moves, recommendation, sessionTTL, signInMessage, statuses } from "./admin-policy.mjs";
+import { challengeTTL, guardian, handoff, moves, recommendation, sessionTTL, signInMessage, statuses } from "./admin-policy.mjs";
+import { caseAccount, caseMessage, investigate, monitors, questions } from "./review-centre.mjs";
 import { normalize, reference, same, statement, validateReceipt } from "./claim-request.mjs";
 
 const digest=s=>createHash("sha256").update(s).digest("hex");
@@ -18,9 +19,9 @@ const validKey=/^SF97-[0-9A-F]{16}-[0-9a-f]{48}\.json$/;
 const cookieValue=(cookie,nonce,seconds)=>cookie+"="+nonce+"; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age="+seconds;
 
 async function authenticate(request,body,{origin,admin,sessions,now},project=null) {
-  const cookie=cookieFor(project);
+  const cookie=project?.role?"__Host-safefi-case-"+project.role:cookieFor(project);
   const denied=()=>project?fail(401,"Sign in again with the applicant wallet."):unauthorized();
-  if (body.action==="challenge" || body.action==="portalChallenge") {
+  if (body.action==="challenge" || body.action==="portalChallenge" || body.action==="caseChallenge") {
     const browser=random();
     const nonce=digest(browser+":"+origin+":"+now);
     return reply(200,{nonce,issued:now},{"Set-Cookie":cookieValue(cookie,browser,challengeTTL)});
@@ -31,7 +32,7 @@ async function authenticate(request,body,{origin,admin,sessions,now},project=nul
   if(typeof nonce!=="string" || !/^[a-f0-9]{64}$/.test(nonce) || !match ||
     !Number.isSafeInteger(issued) || issued>now+5 || now>=issued+challengeTTL ||
     !isHexString(signature,65)) return denied();
-  const message=project?portalMessage(origin,project,nonce,issued):signInMessage(origin,admin,nonce,issued);
+  const message=project?.role?caseMessage(origin,project,nonce,issued):project?portalMessage(origin,project,nonce,issued):signInMessage(origin,admin,nonce,issued);
   let signer;
   try { signer=verifyMessage(message,signature); } catch { return denied(); }
   if(!same(signer,project?project.wallet:admin)) return denied();
@@ -49,7 +50,7 @@ async function readSession(request,{origin,admin,sessions,now},portal=false) {
   if(!auth) return null;
   const sess=await sessions.get(auth[1],{type:"json"});
   if(!sess || sess.origin!==origin || !(sess.expires>now) || sess.hash!==digest(auth[2])) return null;
-  if(portal ? (!sess.project || sess.admin) : (sess.admin!==admin || sess.project)) return null;
+  if(portal ? (!sess.project || sess.admin || (portal==="case"?!sess.project.role:!!sess.project.role)) : (sess.admin!==admin || sess.project)) return null;
   return {key:auth[1],project:sess.project};
 }
 
@@ -92,17 +93,31 @@ async function review(body,env) {
   const key=reportKey(coverageId), current=await readCase(key,env,true);
   if(!current) return fail(404,"Report not found.");
   const {summary,report,history,etag}=current;
-  if(action==="detail") return reply(200,{summary,report,history});
+  if(action==="detail") {
+    let analysis=null;
+    try {
+      const found=await env.lookup(coverageId,env.now);
+      analysis={...investigate(report,found.row,Math.max(env.now,found.time),history,env.monitors),block:found.block};
+    } catch { /* Keep notes available while the index catches up. */ }
+    return reply(200,{summary,report,history,analysis});
+  }
   if(revision!==history.length) return conflict();
   const from=summary.status;
   if(typeof to!=="string" || (!moves[from].includes(to) && to!==from)) return fail(400,"Choose a valid review step.");
   if(typeof note!=="string" || note.trim().length<5 || note.length>800 ||
     /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]|\b(?:0x)?[a-f0-9]{64}\b|(?:private key|seed phrase|password)\s*(?:is|[:=])/i.test(note))
     return fail(400,"Write a reason in 5 to 800 characters. Leave out secrets and long hexadecimal values.");
-  let amount=null,block=null;
+  let amount=null,block=null,assignment={};
+  if(to==="evidence" && from!=="evidence"){
+    const question=body.question??"incident";
+    if(typeof question!=="string"||!Object.hasOwn(questions,question))return fail(400,"Choose an evidence request.");
+    assignment={question};
+  }
   if(to==="ready" && from==="ready") {
     amount=history.at(-1).amount;
     block=history.at(-1).block;
+    const prior=history.at(-1);
+    assignment={assigned:prior.assigned,buyer:prior.buyer,brief:prior.brief};
   } else if(to==="ready") {
     // A private recommendation cannot authorize a transaction. Recheck
     // live settlement state before making a monitor handoff available.
@@ -111,19 +126,126 @@ async function review(body,env) {
     if(found.paused!==false) return fail(409,"Settlement is paused or unavailable. Check the contract status.");
     try {validateReceipt(report,found.row,Math.max(env.now,found.time));}
     catch {return fail(409,"Receipt is no longer open for a recommendation. Check the on-chain record.");}
+    if(same(env.admin,found.row.buyer))return fail(403,"A purchaser cannot recommend a payout.");
+    const audit=investigate(report,found.row,Math.max(env.now,found.time),history,env.monitors);
+    if(audit.blocked)return fail(409,audit.blocked);
     amount=recommendation(body.amount,report.loss,found.row.gross-found.row.premium);
     if(!amount) return fail(400,"Check the TestUSDT amount against the reported loss and the pilot cap.");
+    const brief=cleanText(body.brief);
+    if(!brief)return fail(400,"Provide a short summary for the assigned monitors.");
+    assignment={assigned:audit.assigned,buyer:found.row.buyer,brief};
     block=found.block;
   }
-  const entry={from,to,note:note.trim(),actor:env.admin,at:new Date(env.now*1000).toISOString(),amount,block};
+  const entry={from,to,note:note.trim(),actor:env.admin,at:new Date(env.now*1000).toISOString(),amount,block,...assignment};
   const updated=[...history,entry];
   const saved=await env.reviews.setJSON(key,{history:updated},etag?{onlyIfMatch:etag}:{onlyIfNew:true});
   if(!saved.modified) return conflict();
   return reply(200,{summary:{...summary,status:to,revision:updated.length},report,history:updated});
 }
 
+function cleanText(input){
+  if(typeof input!=="string"||input.trim().length<10||input.length>800||
+    /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]|\b(?:0x)?[a-f0-9]{64}\b|(?:private key|seed phrase|password|recovery phrase)\s*(?:is|[:=])/i.test(input))return "";
+  return input.trim();
+}
+function visibleTo({summary,history},user){
+  if(user.role==="claimant")return same(summary.recipient,user.wallet);
+  const last=history.at(-1);
+  return summary.status==="ready"&&last?.assigned?.length===2&&last.buyer&&
+    !same(summary.recipient,user.wallet)&&!same(last.buyer,user.wallet)&&last.assigned.some(m=>same(m,user.wallet));
+}
+// Only stage changes are shared. Free-form reasons, notes and signatures stay private.
+function updateFeed({summary,history}){
+  const updates=[{at:summary.receivedAt,status:"received",text:"Report received. The guardian will review your claim."}];
+  for(const h of history){
+    if(h.from===h.to)continue;
+    const labels={review:h.kind==="response"?"Evidence received. Review resumed.":h.kind==="return"?"A monitor returned this case for review.":"The guardian is reviewing this report.",
+      evidence:questions[h.question]||questions.incident,ready:"The guardian recommended a payout. Two monitor approvals are required.",closed:"Administrative review closed. Check the payment record below."};
+    updates.push({at:h.at,status:h.to,text:labels[h.to]});
+  }
+  return updates;
+}
+function caseSummary(record){
+  const {reference,coverageId,category,status,revision,purchaseHash}=record.summary;
+  return {reference,coverageId,category,status,revision,purchaseHash,update:updateFeed(record).at(-1)};
+}
+async function caseOperation(body,env,user){
+  const {action,coverageId}=body;
+  const monitor=user.role==="monitor";
+  if(action==="caseQueue"){
+    const {blobs}=await env.reports.list({prefix:"SF97-"});
+    const keys=blobs.map(b=>b.key).filter(k=>validKey.test(k)).sort();
+    const offset=body.offset??0;
+    if(!Number.isSafeInteger(offset)||offset<0||offset>keys.length)return fail(400,"Refresh your inbox.");
+    const rows=[],page=keys.slice(offset,offset+40);
+    for(let n=0;n<page.length;n+=6){
+      const records=await Promise.all(page.slice(n,n+6).map(key=>readCase(key,env,true)));
+      for(const r of records)if(r&&visibleTo(r,user))rows.push(caseSummary(r));
+    }
+    return reply(200,{rows,next:offset+page.length<keys.length?offset+page.length:null});
+  }
+  if(!isHexString(coverageId,32)||coverageId!==coverageId.toLowerCase())return fail(400,"Invalid receipt.");
+  const key=reportKey(coverageId),record=await readCase(key,env,true);
+  if(!record||!visibleTo(record,user))return fail(404,"No matching case for this wallet.");
+  const {summary,report,history,etag}=record;
+  const last=history.at(-1);
+  if(action!=="caseRead"&&body.revision!==history.length)return conflict();
+  if(action==="caseReply"||action==="caseReturn"){
+    if(monitor!==(action==="caseReturn")||summary.status!==(monitor?"ready":"evidence"))return fail(403,"This action is unavailable.");
+    const note=cleanText(body.note);
+    if(!note)return fail(400,"Enter 10 to 800 characters without secrets or long hexadecimal values.");
+    let link="";
+    if(!monitor&&body.link){
+      if(typeof body.link!=="string"||!/^https:\/\/testnet\.bscscan\.com\/tx\/0x[0-9a-fA-F]{64}$/.test(body.link))return fail(400,"Use a BscScan testnet transaction link.");
+      link=body.link;
+    }
+    if(monitor){
+      const {row}=await env.lookup(coverageId,env.now);
+      if(row.payout||same(row.buyer,user.wallet)||same(row.recipient,user.wallet))return fail(409,"Check the updated receipt.");
+    }
+    const entry={kind:monitor?"return":"response",actor:user.wallet,from:summary.status,to:"review",
+      at:new Date(env.now*1000).toISOString(),note,link};
+    const saved=await env.reviews.setJSON(key,{history:[...history,entry]},{onlyIfMatch:etag});
+    return saved.modified?reply(200,{saved:true}):conflict();
+  }
+  if(action==="casePrepare"&&!monitor)return fail(403,"Assigned monitor access required.");
+  const result={summary:caseSummary(record),updates:updateFeed(record)};
+  if(!monitor)result.responses=history.filter(h=>h.kind==="response").map(({at,note,link})=>({at,note,link}));
+  let found;
+  try {found=await env.lookup(coverageId,env.now);}
+  catch {
+    if(action==="casePrepare")return fail(503,"Cannot confirm current settlement state.");
+    return reply(200,{...result,blocked:"Live verification unavailable. Refresh before deciding."});
+  }
+  const {row,time,block,paused}=found;
+  const audit=investigate(report,row,Math.max(time,env.now),history,env.monitors);
+  if(!audit.buyer||!Number.isSafeInteger(block)||!Number.isSafeInteger(time)||Math.abs(env.now-time)>180)
+    return fail(409,"Receipt changed or verification is stale.");
+  result.payment={block,at:time,approvals:row.claims.reduce((n,c)=>Math.max(n,c.approvals.length),0),
+    paid:row.payout?{hash:row.payout.hash,amount:row.payout.amount.toString()}:null,end:audit.end};
+  if(!monitor)return reply(200,result);
+  if(!same(row.buyer,last.buyer)||!audit.assigned.some(m=>same(m,user.wallet))||
+    !audit.assigned.every(m=>last.assigned.some(prev=>same(prev,m))))return fail(403,"Assignment changed.");
+  const {purchaseHash,recipient,incidentTime,loss,category}=report;
+  const packet=handoff(report,last.amount);
+  const votes=row.claims.flatMap(c=>c.approvals);
+  const blocked=audit.blocked||(paused!==false?"Settlement is paused or unavailable.":
+    row.claims.some(c=>c.id!==packet.claimId)?"Another claim exists for this receipt.":
+    votes.some(v=>same(v.monitor,user.wallet))?"You have already approved this claim.":
+    !recommendation(last.amount,loss,row.gross-row.premium)?"Invalid proposal.":"");
+  const proposal={report:{coverageId,purchaseHash,recipient,incidentTime,loss,category},amount:last.amount,
+    packet,buyer:row.buyer,assigned:audit.assigned,approvals:votes.length};
+  if(action==="casePrepare"){
+    if(blocked)return fail(409,blocked);
+    const current=await env.reviews.getWithMetadata(key,{type:"json"});
+    if(current?.etag!==etag)return conflict();
+    return reply(200,{proposal});
+  }
+  return reply(200,{...result,audit,brief:last.brief,proposal,blocked});
+}
+
 export async function handleAdmin(request,options) {
-  const env={admin:guardian,now:Math.floor(Date.now()/1000),...options};
+  const env={admin:guardian,monitors,now:Math.floor(Date.now()/1000),...options};
   const {origin}=env;
   if(request.method!=="POST") return fail(405,"POST required.");
   if(!origin || request.headers.get("origin")!==origin ||
@@ -135,6 +257,17 @@ export async function handleAdmin(request,options) {
     let body;
     try {body=JSON.parse(text);} catch {return fail(400,"Invalid request.");}
     if(body?.action==="challenge" || body?.action==="login") return await authenticate(request,body,env);
+    if(body?.action==="caseChallenge" || body?.action==="caseLogin"){
+      const identity=caseAccount(body.role,body.wallet,env.monitors);
+      if(!identity)return fail(403,"Use a wallet authorized for this role.");
+      return await authenticate(request,body,env,identity);
+    }
+    if(["caseQueue","caseRead","caseReply","caseReturn","casePrepare","caseLogout"].includes(body?.action)){
+      const session=await readSession(request,env,"case");
+      if(!session||!caseAccount(session.project.role,session.project.wallet,env.monitors))return fail(401,"Sign in again to open your cases.");
+      if(body.action==="caseLogout"){await env.sessions.setJSON(session.key,{revoked:true});return reply(200,{locked:true});}
+      return await caseOperation(body,env,session.project);
+    }
     if(body?.action==="portalChallenge" || body?.action==="portalLogin") {
       const project=portalIdentity(body.wallet,body.token);
       if(!project) return fail(400,"Check the signing wallet and BSC Testnet contract.");
