@@ -5,6 +5,36 @@ import { guardian, handoff, recommendation } from "./admin-policy.mjs";
 import { same, types, windowSeconds } from "./claim-request.mjs";
 
 export const monitors=[guardian,"0xD3205Df9f1dBee121fEE5e5CCE22E127062719f9","0x43E08A6CF4466AaC2E806c05d65ee8D6B781f5Da"];
+// One disclosed BSC 97 exercise. The guardian recorded the exact recommendation
+// at this finalized block. No browser flag, role or user-entered note selects it.
+const exerciseId="0xba3bcc8678339a281d949d3286aa7e821d033864764d7c87f45b86dccb4e97bc";
+const exercisePurchase="0x0225531febc89f2fc80b0e0210fb153de0fa8daf641621a585ebd26b9e21707f";
+const exerciseRecipient="0xD3205Df9f1dBee121fEE5e5CCE22E127062719f9";
+const exerciseContract="0x861Cb2F6Ea3413b6fF10f5867963702DB1991982";
+const exercisePair=["0xdB591b2982591e1e9e5aF09734BA4352b504b8AA","0x43E08A6CF4466AaC2E806c05d65ee8D6B781f5Da"];
+export const exerciseBlock=150725976;
+export const exerciseAck="bsc97-single-operator-9.99-v1";
+export function exerciseReceipt(row){
+  return row.id===exerciseId && row.purchase?.hash===exercisePurchase &&
+    row.buyer===exerciseRecipient && row.recipient===exerciseRecipient;
+}
+export function exerciseMode(proposal){
+  const {report,packet,buyer,amount,assigned:pair,approvals}=proposal;
+  if(report.coverageId!==exerciseId || report.recipient!==exerciseRecipient)
+    return proposal.exerciseBlock==null?"regular":"blocked";
+  return proposal.exerciseBlock===exerciseBlock && report.purchaseHash===exercisePurchase &&
+    report.loss==="9.99" && report.category===types[0] && amount==="9.99" &&
+    buyer===exerciseRecipient && packet?.recipient===exerciseRecipient && packet.coverageId===exerciseId &&
+    packet.amount==="9990000" && packet.chainId===97 && packet.contract===exerciseContract &&
+    packet.claimId==="0xce93c82b0c13dce60ab4a966bf8378f2a1f8e04506e8394b7be98c79aca77ac2" &&
+    pilot.usdtClaimSettlement===exerciseContract && pilot.testUsdt==="0xC694e7aB3c16616A30778997F17a0d77DEBbCfb7" &&
+    (approvals===0 || approvals===1) && pair?.length===2 && exercisePair.every((m,i)=>m===pair[i])
+    ?"exercise":"blocked";
+}
+export function acceptsReview(proposal,ack){
+  const mode=exerciseMode(proposal);
+  return mode==="exercise"?ack===exerciseAck:mode==="regular"&&ack==null;
+}
 export const questions={
   delivery:"Which transfer failed? Include the time, what you expected, and what arrived. Link the relevant transaction if available.",
   amount:"What amount did you expect and what did you receive? Include the token name and supporting records.",
@@ -65,10 +95,11 @@ export const settlementABI=new Interface([
 ]);
 
 // The browser builds the call from the reviewed terms, never from server-supplied calldata.
-export async function prepareApproval(provider,account,proposal){
+export async function prepareApproval(provider,account,proposal,ack){
   const {report,amount,packet,buyer,assigned:pair}=proposal;
   const target=pilot.usdtClaimSettlement;
   const fail=message=>{throw Error(message);};
+  if(!acceptsReview(proposal,ack))fail("The review type or test terms changed. Reload the case.");
   if(!isAddress(account)||!isAddress(buyer)||!isAddress(report.recipient)||!isHexString(report.coverageId,32)||
      !isHexString(report.purchaseHash,32)||!recommendation(amount,report.loss,parseUnits(report.loss,6))||
      pair.length!==2||assigned({recipient:report.recipient,buyer}).length!==2||

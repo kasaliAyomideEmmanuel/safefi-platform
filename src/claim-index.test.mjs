@@ -296,6 +296,36 @@ test("historical signed reports remain readable, but old signatures cannot submi
 });
 
 import { caseMessage, investigate, assigned, prepareApproval, settlementABI, monitors } from "./review-centre.mjs";
+import { exerciseReceipt, exerciseMode, exerciseAck, exerciseBlock, acceptsReview } from "./review-centre.mjs";
+
+test("the single-operator test only accepts the original guardian handoff, wallet pair and exact amount",async()=>{
+  const row=rows.find(exerciseReceipt);
+  assert.equal(rows.filter(exerciseReceipt).length,1);
+  assert.equal(row.id,"0xba3bcc8678339a281d949d3286aa7e821d033864764d7c87f45b86dccb4e97bc");
+  assert(!exerciseReceipt({...row,recipient:other}));
+  assert(!exerciseReceipt({...row,buyer:other}));
+  assert(!exerciseReceipt({...row,purchase:{hash:latest.purchase.hash}}));
+  const report={...details,recipient:row.recipient,loss:"9.99"};
+  const packet=handoff(report,"9.99");
+  const proposal={report,amount:"9.99",packet,assigned:assigned(row),buyer:row.buyer,approvals:0,exerciseBlock};
+  assert.equal(exerciseBlock,150725976);
+  assert.equal(exerciseMode(proposal),"exercise");
+  assert(acceptsReview({...proposal,approvals:1},exerciseAck));
+  assert(!acceptsReview(proposal,undefined));
+  assert(!acceptsReview(proposal,true));
+  for(const changes of [{amount:"9.98"},{buyer:other},{approvals:2},{exerciseBlock:undefined},{exerciseBlock:exerciseBlock+1},
+    {assigned:[monitors[0],monitors[0]]},{assigned:[row.recipient,monitors[2]]},
+    {report:{...report,purchaseHash:latest.purchase.hash}},{report:{...report,recipient:other}},
+    {report:{...report,coverageId:latest.id}},{packet:{...packet,chainId:56}},
+    {packet:{...packet,contract:pilot.legacySettlement}},{packet:{...packet,amount:"1"}},
+    {packet:{...packet,recipient:other}},{packet:{...packet,claimId:latest.id}}]){
+    assert.equal(exerciseMode({...proposal,...changes}),"blocked");
+    assert(!acceptsReview({...proposal,...changes},exerciseAck));
+  }
+  await assert.rejects(prepareApproval(null,monitors[0],proposal),/review type/);
+  await assert.rejects(prepareApproval(null,row.recipient,proposal,exerciseAck),/cannot approve/);
+  assert.equal(exerciseMode({report:{coverageId:latest.id}}),"regular");
+});
 async function signIntoCases(send,role,signer){
   const identity={role,wallet:signer.address};
   const response=await send("caseChallenge",identity);
@@ -365,6 +395,7 @@ test("assigned monitor access excludes recipient, isolates summaries and invalid
   assert.doesNotMatch(await (await self("caseRead",caseId)).text(),/monitor summary|review reason/);
   const params={...caseId,revision:4,note:"Check the time of the transfer before signing."};
   assert.equal((await call("casePrepare",params)).status,200);
+  assert.equal((await call("casePrepare",{...params,exerciseAck,exerciseBlock})).status,409);
   assert.equal((await call("casePrepare",{...params,revision:1})).status,409);
   assert.equal((await call("caseReturn",params)).status,200);
   assert.equal((await call("casePrepare",params)).status,404);

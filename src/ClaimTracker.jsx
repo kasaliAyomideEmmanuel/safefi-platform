@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { formatUnits, getAddress } from "ethers";
 import { advance, checkpoint, groupReceipts, logEndpoint, pilot, readEndpoint, rpcClient, verifyRows, walletView } from "./claim-index.mjs";
 import { savedReport } from "./claim-request.mjs";
+import { exerciseReceipt } from "./review-centre.mjs";
 import {bridgePurchase,readClaimReplenishment} from "./claim-funding.mjs";
 import "./ClaimTracker.css";
 
@@ -128,12 +129,13 @@ function TrialFunding({row,block}){
 }
 
 function Receipt({row,expanded,toggle,onReport,block}) {
+  const exercise=exerciseReceipt(row);
   const submitted=expanded && savedReport(row);
   const {purchase,claims,payout,status}=row;
   const approvalCount=Math.max(0,...claims.map(c=>c.approvals.length));
   return <article className="ct-record">
     <button className="ct-row" onClick={toggle} aria-expanded={expanded} aria-controls={"detail-"+row.id}>
-      <span className="ct-identity"><span className="ct-token"><Icon name="receipt" size={19}/></span><span><b>{format(row.gross)} TestUSDC</b><small>{date(purchase.time)}</small></span></span>
+      <span className="ct-identity"><span className="ct-token"><Icon name="receipt" size={19}/></span><span><b>{format(row.gross)} TestUSDC</b><small>{date(purchase.time)}</small>{exercise&&<small style={{color:"#ffce87"}}>Single-operator test</small>}</span></span>
       <span className="ct-cell"><small>Premium</small>{format(row.premium)} TestUSDC</span>
       <span className="ct-cell"><small>Approvals</small><span className="ct-count">
         <span className="ct-bars">{[1,2].map(n=><i key={n} className={n<=approvalCount?"on":""}/>)}</span>{approvalCount} / 2</span></span>
@@ -157,9 +159,10 @@ function Receipt({row,expanded,toggle,onReport,block}) {
         </div>
         <div>
           <h3>Claim activity</h3>
+          {exercise&&<p>One tester controls both monitor wallets and the recipient. This BSC Testnet exercise checks the payment process. It does not establish an independently verified loss.</p>}
           {claims.length===0 && <p>{status==="expired"?"The 30-day pilot window closed without a payout.":"Receipt recorded. No monitor has approved a claim for this purchase."}</p>}
           {claims.map((claim,i)=><div key={claim.settlement+claim.id} className="ct-claim">
-            <ScanLink address={claim.settlement}>{claim.settlement===pilot.legacySettlement?"Original settlement":"Independent settlement"}</ScanLink>
+            <ScanLink address={claim.settlement}>{claim.settlement===pilot.legacySettlement?"Original settlement":exercise?"Test settlement":"Independent settlement"}</ScanLink>
             {claims.length>1 && <b>Claim {i+1} · {claim.approvals.length} of 2 approvals</b>}
             {claim.approvals.map((a,j)=><div className="ct-event" key={a.hash}>
               <Icon name="check" size={16}/><div><ScanLink hash={a.hash}>Monitor {j+1} approved</ScanLink><small>{date(a.time)} · {short(a.monitor)}</small></div>
