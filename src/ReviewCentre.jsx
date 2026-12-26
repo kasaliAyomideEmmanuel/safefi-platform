@@ -4,7 +4,7 @@ import { useDashboardSession } from "./useDashboardSession.js";
 import { statuses } from "./admin-policy.mjs";
 import { pilot } from "./claim-index.mjs";
 import { isProduction, same } from "./claim-request.mjs";
-import { amountText, prepareApproval } from "./review-centre.mjs";
+import { amountText, prepareApproval, exerciseMode, exerciseAck } from "./review-centre.mjs";
 import "./ReviewCentre.css";
 
 const short=a=>a.slice(0,8)+"…"+a.slice(-6);
@@ -48,7 +48,7 @@ export default function ReviewCentre(props){
         <Mark monitor={monitor}/><div className="ad-kicker">SafeFi · BSC Testnet</div>
         <h1>{title}</h1>
         <p>{monitor?"Review the purchase record and proposed payment for cases assigned to your monitor wallet.":"See review decisions, reply to evidence requests and track test payments with the wallet that received your purchase."}</p>
-        {monitor&&<small>The <a href={explorer+"address/"+pilot.usdtClaimSettlement} target="_blank" rel="noreferrer">settlement contract ↗</a> blocks the buyer and recipient wallets from voting. If you control either wallet, decline the case even when using another address.</small>}
+        {monitor&&<small>The <a href={explorer+"address/"+pilot.usdtClaimSettlement} target="_blank" rel="noreferrer">settlement contract ↗</a> blocks the buyer and recipient wallets from voting. Decline any case in which you have a personal interest. Only the marked single-operator test allows one tester to use both assigned monitor wallets.</small>}
         {wallet&&<div className="rc-id"><span>Connected wallet</span><code>{short(wallet)}</code></div>}
         {wallet&&!authorized?<div className="ad-error" role="alert">This wallet is not a configured monitor. Switch accounts to continue.</div>:
           <button className="ad-primary" disabled={connecting||busy} onClick={wallet?signIn:connect}>
@@ -151,9 +151,11 @@ function FileView({api,monitor,wallet,getProvider,current,refresh,notify,reload}
     return ()=>{live=false;clearInterval(timer);document.removeEventListener("visibilitychange",load);};
   },[current.revision,refresh]);
   const summary=file?.summary,proposal=file?.proposal,paid=file?.payment?.paid;
+  const mode=proposal?exerciseMode(proposal):null;
+  const exercise=mode==="exercise";
   const changed=summary?.revision!==current.revision;
   const revision=summary?.revision;
-  useEffect(()=>{check(false);},[revision,proposal?.approvals]);
+  useEffect(()=>{check(false);},[revision,proposal?.approvals,mode,wallet]);
   const [mined,setMined]=useState(false);
   useEffect(()=>{
     if(!tx)return;
@@ -182,15 +184,16 @@ function FileView({api,monitor,wallet,getProvider,current,refresh,notify,reload}
     pending.current=true;lock(true);fail("");
     try{
       if(approve){
-        if(!confirm||file.blocked||!monitor||tx||!isProduction(location.hostname))throw Error("Approval unavailable.");
+        if(!confirm||!proposal||mode==="blocked"||file.blocked||!monitor||tx||!isProduction(location.hostname))throw Error("Approval unavailable.");
+        const ack=exercise?exerciseAck:undefined;
         const provider=getProvider();
         if(!provider)throw Error("Open your wallet and reconnect.");
         const verify=async()=>{
-          const {proposal:fresh}=await api({action:"casePrepare",coverageId,revision});
+          const {proposal:fresh}=await api({action:"casePrepare",coverageId,revision,exerciseAck:ack});
           if(!alive.current||JSON.stringify(fresh)!==JSON.stringify(proposal))throw Error("Terms or approval count changed. Refresh the case.");
         };
         await verify();
-        const request=await prepareApproval(provider,wallet,proposal);
+        const request=await prepareApproval(provider,wallet,proposal,ack);
         await verify();
         const [chain,accounts]=await Promise.all([provider.request({method:"eth_chainId"}),provider.request({method:"eth_accounts"})]);
         if(!alive.current||Number(chain)!==97||!same(wallet,accounts?.[0]))throw Error("Wallet or network changed.");
@@ -231,9 +234,16 @@ function FileView({api,monitor,wallet,getProvider,current,refresh,notify,reload}
           <p>Your approval can pay the recipient immediately if the other vote arrives first. Use BSC Testnet only.</p>
           {tx?null:
             !isProduction(location.hostname)?<p className="ad-warn">Preview only. Transactions disabled.</p>:
+            mode==="blocked"&&!file.blocked?<p className="ad-warn">The test terms changed. Refresh the case.</p>:
             !file.blocked&&<form onSubmit={e=>act(e,true)}>
-              <label className="rc-choice"><input type="checkbox" required checked={confirm} onChange={e=>check(e.target.checked)}/>I reviewed the evidence independently and have no personal interest in this claim.</label>
-              <button className="ad-primary" disabled={busy||!confirm}>{busy?"Checking…":proposal.approvals?"Approve and pay "+proposal.amount+" TestUSDT":"Approve in wallet"}</button>
+              {exercise&&<div className="rc-flag"><strong>Single-operator test · BSC Testnet</strong>
+                <p>One tester controls the recipient and both monitor wallets. The second signature pays 9.99 mock TestUSDT and permanently uses this receipt. No loss has been verified.</p></div>}
+              <label className="rc-choice"><input type="checkbox" required checked={confirm} onChange={e=>check(e.target.checked)}/>{exercise?
+                "I confirm this single-operator test of two wallet signatures. It does not establish independent review.":
+                "I reviewed the evidence independently and have no personal interest in this claim."}</label>
+              <button className="ad-primary" disabled={busy||!confirm}>{busy?"Checking…":exercise?
+                proposal.approvals?"Sign test and pay 9.99 TestUSDT":"Sign first test approval":
+                proposal.approvals?"Approve and pay "+proposal.amount+" TestUSDT":"Approve in wallet"}</button>
             </form>}
         </div>
       </>}

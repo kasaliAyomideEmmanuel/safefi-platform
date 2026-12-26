@@ -4,7 +4,7 @@ import { applicantView, partnerAdmin } from "./partner-service.mjs";
 import { portalIdentity, portalMessage } from "./portal-policy.mjs";
 import { isHexString, verifyMessage } from "ethers";
 import { challengeTTL, guardian, handoff, moves, recommendation, sessionTTL, signInMessage, statuses } from "./admin-policy.mjs";
-import { caseAccount, caseMessage, investigate, monitors, questions } from "./review-centre.mjs";
+import { caseAccount, caseMessage, investigate, monitors, questions, exerciseReceipt, exerciseMode, acceptsReview } from "./review-centre.mjs";
 import { normalize, reference, same, statement, validateReceipt } from "./claim-request.mjs";
 
 const digest=s=>createHash("sha256").update(s).digest("hex");
@@ -234,14 +234,18 @@ async function caseOperation(body,env,user){
   const {purchaseHash,recipient,incidentTime,loss,category}=report;
   const packet=handoff(report,last.amount);
   const votes=row.claims.flatMap(c=>c.approvals);
+  const proposal={report:{coverageId,purchaseHash,recipient,incidentTime,loss,category},amount:last.amount,
+    packet,buyer:row.buyer,assigned:audit.assigned,approvals:votes.length};
+  if(exerciseReceipt(row) && last.to==="ready" && last.from==="review" && last.actor===env.admin &&
+     audit.reply && last.block && row.gross-row.premium===9990000n) proposal.exerciseBlock=last.block;
   const blocked=audit.blocked||(paused!==false?"Settlement is paused or unavailable.":
     row.claims.some(c=>c.id!==packet.claimId)?"Another claim exists for this receipt.":
     votes.some(v=>same(v.monitor,user.wallet))?"You have already approved this claim.":
+    exerciseMode(proposal)==="blocked"?"The saved test terms no longer match. Return this case for review.":
     !recommendation(last.amount,loss,row.gross-row.premium)?"Invalid proposal.":"");
-  const proposal={report:{coverageId,purchaseHash,recipient,incidentTime,loss,category},amount:last.amount,
-    packet,buyer:row.buyer,assigned:audit.assigned,approvals:votes.length};
   if(action==="casePrepare"){
     if(blocked)return fail(409,blocked);
+    if(!acceptsReview(proposal,body.exerciseAck))return fail(409,"Check the review type and confirm the test terms.");
     const current=await env.reviews.getWithMetadata(key,{type:"json"});
     if(current?.etag!==etag)return conflict();
     return reply(200,{proposal});
