@@ -1,11 +1,11 @@
-import { Interface, formatUnits, getAddress, isAddress, isHexString, parseUnits, ZeroAddress } from "ethers";
+import { Interface, formatUnits, getAddress, id, isAddress, isHexString, parseUnits, ZeroAddress } from "ethers";
 import { pilot } from "./claim-index.mjs";
 import { registryABI } from "./coverage-service.mjs";
 import { guardian, handoff, recommendation } from "./admin-policy.mjs";
 import { same, types, windowSeconds } from "./claim-request.mjs";
 
 export const monitors=[guardian,"0xD3205Df9f1dBee121fEE5e5CCE22E127062719f9","0x43E08A6CF4466AaC2E806c05d65ee8D6B781f5Da"];
-// One disclosed BSC 97 exercise. The guardian recorded the exact recommendation
+// The original BSC 97 exercise. The guardian recorded the exact recommendation
 // at this finalized block. No browser flag, role or user-entered note selects it.
 const exerciseId="0xba3bcc8678339a281d949d3286aa7e821d033864764d7c87f45b86dccb4e97bc";
 const exercisePurchase="0x0225531febc89f2fc80b0e0210fb153de0fa8daf641621a585ebd26b9e21707f";
@@ -14,12 +14,43 @@ const exerciseContract="0x861Cb2F6Ea3413b6fF10f5867963702DB1991982";
 const exercisePair=["0xdB591b2982591e1e9e5aF09734BA4352b504b8AA","0x43E08A6CF4466AaC2E806c05d65ee8D6B781f5Da"];
 export const exerciseBlock=150725976;
 export const exerciseAck="bsc97-single-operator-9.99-v1";
+// One additional, finalized BSC 97 receipt for the notification rehearsal.
+// Never select this mode from a query string, a note or an amount alone.
+const alertId="0xec56dd9c44d9e9aa7ba101a866e1c9b7b6f77d6f68212e2326cf134fa7e045d2";
+const alertPurchase="0x937584fc92a0f0b1f277624d32503806ce0d537d5a6960a8ffd54bf5704f32a5";
+const alertBlock=151010910,alertTime=1798416189,alertReviewBlock=151013443;
+export function alertReceipt(row){
+  return row.id===alertId && row.purchase?.hash===alertPurchase && row.purchase.block===alertBlock &&
+    row.purchase.time===alertTime && row.recipient===exerciseRecipient && row.buyer===exerciseRecipient &&
+    row.partner===pilot.partnerToken && row.gross===1000000n && row.premium===1000n && row.output===989010n;
+}
+export function alertHandoff(row,report,last){
+  return alertReceipt(row) && report.coverageId===alertId && report.purchaseHash===alertPurchase &&
+    report.recipient===exerciseRecipient && report.loss==="0.01" && report.incidentTime===alertTime &&
+    report.category===types[4] && report.evidence==="" && report.agreed===true &&
+    id(report.description)==="0x6a1ff45879e4443e0eb88ede9f0fd1ea419fa7fc8eac0c88b9db5092d244dc4f" &&
+    last?.actor===guardian && last.from==="review" && last.to==="ready" && last.amount==="0.01" &&
+    last.buyer===exerciseRecipient && last.block===alertReviewBlock &&
+    last.assigned?.length===2 && exercisePair.every((m,i)=>m===last.assigned[i]);
+}
 export function exerciseReceipt(row){
-  return row.id===exerciseId && row.purchase?.hash===exercisePurchase &&
-    row.buyer===exerciseRecipient && row.recipient===exerciseRecipient;
+  return alertReceipt(row) || (row.id===exerciseId && row.purchase?.hash===exercisePurchase &&
+    row.buyer===exerciseRecipient && row.recipient===exerciseRecipient);
 }
 export function exerciseMode(proposal){
   const {report,packet,buyer,amount,assigned:pair,approvals}=proposal;
+  if(report.coverageId===alertId || report.purchaseHash===alertPurchase){
+    return report.coverageId===alertId && report.purchaseHash===alertPurchase &&
+      proposal.exerciseBlock===alertReviewBlock && isHexString(packet?.incidentHash,32) &&
+      report.incidentTime===alertTime && report.recipient===exerciseRecipient && buyer===exerciseRecipient &&
+      report.loss==="0.01" && report.category===types[4] && amount==="0.01" &&
+      packet?.amount==="10000" && packet.coverageId===alertId && packet.recipient===exerciseRecipient &&
+      packet.incidentTime===alertTime && packet.claimId===id("SafeFi mock-USDT pilot:"+alertId) &&
+      packet.chainId===97 && packet.contract===exerciseContract && pilot.usdtClaimSettlement===exerciseContract &&
+      pilot.testUsdt==="0xC694e7aB3c16616A30778997F17a0d77DEBbCfb7" &&
+      (approvals===0 || approvals===1) && pair?.length===2 && exercisePair.every((m,i)=>m===pair[i])
+      ?"exercise":"blocked";
+  }
   if(report.coverageId!==exerciseId || report.recipient!==exerciseRecipient)
     return proposal.exerciseBlock==null?"regular":"blocked";
   return proposal.exerciseBlock===exerciseBlock && report.purchaseHash===exercisePurchase &&
@@ -31,9 +62,15 @@ export function exerciseMode(proposal){
     (approvals===0 || approvals===1) && pair?.length===2 && exercisePair.every((m,i)=>m===pair[i])
     ?"exercise":"blocked";
 }
+export function reviewAck(proposal){
+  if(exerciseMode(proposal)!=="exercise")return undefined;
+  return proposal.report.coverageId===alertId
+    ?"bsc97-single-operator-0.01:"+alertId+":"+proposal.exerciseBlock+":"+proposal.packet.incidentHash
+    :exerciseAck;
+}
 export function acceptsReview(proposal,ack){
   const mode=exerciseMode(proposal);
-  return mode==="exercise"?ack===exerciseAck:mode==="regular"&&ack==null;
+  return mode==="exercise"?ack===reviewAck(proposal):mode==="regular"&&ack==null;
 }
 export const questions={
   delivery:"Which transfer failed? Include the time, what you expected, and what arrived. Link the relevant transaction if available.",

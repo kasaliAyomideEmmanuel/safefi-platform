@@ -181,10 +181,10 @@ function memoryStore() {
     }
   };
 }
-async function setupAdmin(wallet=Wallet.createRandom()) {
+async function setupAdmin(wallet=Wallet.createRandom(),input=details) {
   const env={origin,now:at,admin:wallet.address,sessions:memoryStore(),reports:memoryStore(),reviews:memoryStore(),
     lookup:async()=>({row:openRow,rows:[openRow],time:at,block:checkpoint.block,paused:false})};
-  assert.equal((await post(await signed(),{...env,store:env.reports})).status,201);
+  assert.equal((await post(await signed(input),{...env,store:env.reports})).status,201);
   const send=(action,fields={},token="",cookie="",source=origin)=>handleAdmin(new Request(origin+"/.netlify/functions/claim-admin",
     {method:"POST",headers:{origin:source,"Content-Type":"application/json",authorization:"Bearer "+token,cookie},
     body:JSON.stringify({...fields,action})}),env);
@@ -297,7 +297,40 @@ test("historical signed reports remain readable, but old signatures cannot submi
 });
 
 import { caseMessage, investigate, assigned, prepareApproval, settlementABI, monitors } from "./review-centre.mjs";
-import { exerciseReceipt, exerciseMode, exerciseAck, exerciseBlock, acceptsReview } from "./review-centre.mjs";
+import { exerciseReceipt, exerciseMode, exerciseAck, exerciseBlock, acceptsReview, alertHandoff, reviewAck } from "./review-centre.mjs";
+
+test("the 0.01 notification test is limited to the finalized purchase, signed simulation and two exact monitors",async()=>{
+  const coverageId="0xec56dd9c44d9e9aa7ba101a866e1c9b7b6f77d6f68212e2326cf134fa7e045d2";
+  const purchaseHash="0x937584fc92a0f0b1f277624d32503806ce0d537d5a6960a8ffd54bf5704f32a5";
+  const purchase={hash:purchaseHash,block:151010910,time:1798416189};
+  const row={id:coverageId,purchase,buyer:wallet,recipient:wallet,partner:pilot.partnerToken,gross:1000000n,premium:1000n,output:989010n};
+  const report={...details,coverageId,purchaseHash,recipient:wallet,incidentTime:purchase.time,category:types[4],loss:"0.01",evidence:"",
+    description:"Synthetic report, deliberately different from the private signed exercise."};
+  const last={actor:guardian,buyer:wallet,assigned:assigned(row),from:"review",to:"ready",amount:"0.01",block:151013443};
+  assert(exerciseReceipt(row));assert(!alertHandoff(row,report,last));
+  for(const diff of [{buyer:other},{recipient:other},{partner:other},{gross:1n},{output:1n},{premium:1n},
+    {id:other},{purchase:{...purchase,hash:latest.purchase.hash}},{purchase:{...purchase,block:1}}]){
+    assert(!exerciseReceipt({...row,...diff}));assert(!alertHandoff({...row,...diff},report,last));
+  }
+  for(const diff of [{category:types[0]},{description:"Different narrative"},{agreed:false},{loss:"0.02"},{incidentTime:purchase.time+1}])
+    assert(!alertHandoff(row,{...report,...diff},last));
+  for(const diff of [{actor:other},{block:1},{amount:"0.02"},{assigned:[wallet,guardian]},{from:"ready"},{to:"closed"}])
+    assert(!alertHandoff(row,report,{...last,...diff}));
+  const packet=handoff(report,last.amount);
+  const proposal={buyer:wallet,report,packet,approvals:0,assigned:last.assigned,amount:last.amount,exerciseBlock:last.block};
+  const ack=reviewAck(proposal);
+  assert(ack&&acceptsReview(proposal,ack));assert(acceptsReview({...proposal,approvals:1},ack));
+  for(const invalid of [exerciseAck,undefined,true,""])assert(!acceptsReview(proposal,invalid));
+  for(const diff of [{buyer:other},{assigned:[wallet,guardian]},{amount:"9.99"},{approvals:2},{exerciseBlock:null},
+    {report:{...report,purchaseHash:latest.purchase.hash}},{report:{...report,category:types[0]}},
+    {packet:{...packet,amount:"10001"}},{packet:{...packet,recipient:other}},{packet:{...packet,contract:pilot.legacySettlement}},
+    {packet:{...packet,chainId:56}},{packet:{...packet,coverageId:latest.id}},{packet:{...packet,claimId:latest.id}}]){
+    assert.equal(exerciseMode({...proposal,...diff}),"blocked");assert(!acceptsReview({...proposal,...diff},ack));
+  }
+  assert(!acceptsReview({...proposal,exerciseBlock:last.block+1},ack));
+  assert(!acceptsReview({...proposal,packet:{...packet,incidentHash:latest.id}},ack));
+  await assert.rejects(prepareApproval(null,wallet,proposal,ack),/cannot approve/);
+});
 
 test("the single-operator test only accepts the original guardian handoff, wallet pair and exact amount",async()=>{
   const row=rows.find(exerciseReceipt);
@@ -1225,6 +1258,43 @@ import {dispatchAlerts,zohoSender} from "./claim-email.mjs";
 import {readCase as fullCase} from "./admin-service.mjs";
 
 const mailbox="tester+alerts@example.com";
+test("verified opt-in at submission delivers each stage once through the second monitor's 0.01 TestUSDT payment",async()=>{
+  const input={...details,category:types[4],loss:"0.01",description:"Simulated email exercise only. No real loss occurred."};
+  const {env,send,change}=await setupAdmin(undefined,input);
+  const first=Wallet.createRandom(),second=Wallet.createRandom(),messages=[];
+  env.monitors=[recipient.address,first.address,second.address];
+  env.contacts=memoryStore();
+  env.sendMail=async m=>{messages.push(m);};
+  const self=await signIntoCases(send,"claimant",recipient);
+  const tick=()=>dispatchAlerts({...env,read:key=>fullCase(key,env,true)});
+  assert.equal((await self("emailStart",{...caseId,email:mailbox,consent:true})).status,200);
+  await tick();assert.equal(messages.length,1);
+  const code=messages[0].text.match(/\b\d{6}\b/)[0];
+  assert.equal((await self("emailVerify",{...caseId,email:mailbox,code})).status,200);
+  const expectStage=async status=>{
+    const n=messages.length;
+    await Promise.all([tick(),tick()]);await tick();
+    assert.equal(messages.length,n+1);
+    assert.equal(messages.at(-1).subject,"SafeFi · BSC Testnet · "+status+" · "+reference(openRow.id));
+    assert.equal(messages.at(-1).to,mailbox);
+    assert.doesNotMatch(messages.at(-1).text,/Simulated email exercise|review reason|monitor summary|signature/i);
+    if(status!=="Paid")assert.doesNotMatch(messages.at(-1).text,/TestUSDT paid/);
+  };
+  await expectStage("Received");
+  assert.equal((await change(0,"review")).status,200);await expectStage("In review");
+  assert.equal((await change(1,"ready",{amount:"0.01"})).status,200);await expectStage("Ready for monitors");
+  const row=settledCase(first,second),claim=row.claims[0];
+  row.payout.amount=10000n;
+  env.lookup=lookupCase({...row,payout:null,claims:[{...claim,approvals:claim.approvals.slice(0,1)}]});
+  await expectStage("One approval");
+  env.lookup=lookupCase(row);await expectStage("Paid");
+  assert(messages.at(-1).text.includes("0.01 TestUSDT paid"));
+  assert(messages.at(-1).text.includes(row.payout.hash));
+  assert.equal(new Set(messages.map(m=>m.key)).size,6);
+  assert.equal((await (await self("emailStatus",caseId)).json()).state,"done");
+  assert(!JSON.stringify([...env.contacts.data]).includes(mailbox));
+});
+
 async function emailPilot(){
   const ctx=await readyCase(),{env,self}=ctx,messages=[];
   env.contacts=memoryStore();

@@ -4,7 +4,7 @@ import { useDashboardSession } from "./useDashboardSession.js";
 import { statuses, mergePayments, paymentUpdate, withPayment } from "./admin-policy.mjs";
 import { pilot } from "./claim-index.mjs";
 import { isProduction, same } from "./claim-request.mjs";
-import { amountText, prepareApproval, exerciseMode, exerciseAck } from "./review-centre.mjs";
+import { amountText, prepareApproval, exerciseMode, reviewAck } from "./review-centre.mjs";
 import "./ReviewCentre.css";
 import { ClaimEmail } from "./ClaimEmail.jsx";
 
@@ -213,7 +213,7 @@ function FileView({api,monitor,wallet,getProvider,current,refresh,notify,reload,
     try{
       if(approve){
         if(!confirm||!proposal||mode==="blocked"||file.blocked||!monitor||tx||!isProduction(location.hostname))throw Error("Approval unavailable.");
-        const ack=exercise?exerciseAck:undefined;
+        const ack=reviewAck(proposal);
         const provider=getProvider();
         if(!provider)throw Error("Open your wallet and reconnect.");
         const verify=async()=>{
@@ -267,12 +267,12 @@ function FileView({api,monitor,wallet,getProvider,current,refresh,notify,reload,
             mode==="blocked"&&!file.blocked?<p className="ad-warn">The test terms changed. Refresh the case.</p>:
             !file.blocked&&<form onSubmit={e=>act(e,true)}>
               {exercise&&<div className="rc-flag"><strong>Single-operator test · BSC Testnet</strong>
-                <p>One tester controls the recipient and both monitor wallets. The second signature pays 9.99 mock TestUSDT and permanently uses this receipt. No loss has been verified.</p></div>}
+                <p>One tester controls the recipient and both monitor wallets. The second signature pays {proposal.amount} mock TestUSDT and permanently uses this receipt. No loss has been verified.</p></div>}
               <label className="rc-choice"><input type="checkbox" required checked={confirm} onChange={e=>check(e.target.checked)}/>{exercise?
                 "I confirm this single-operator test of two wallet signatures. It does not establish independent review.":
                 "I reviewed the evidence independently and have no personal interest in this claim."}</label>
               <button className="ad-primary" disabled={busy||!confirm}>{busy?"Checking…":exercise?
-                proposal.approvals?"Sign test and pay 9.99 TestUSDT":"Sign first test approval":
+                proposal.approvals?"Sign test and pay "+proposal.amount+" TestUSDT":"Sign first test approval":
                 proposal.approvals?"Approve and pay "+proposal.amount+" TestUSDT":"Approve in wallet"}</button>
             </form>}
         </div>
