@@ -13,6 +13,7 @@ export default async function submit(request,context) {
   const store=published ? getStore({name,consistency:"strong"}) : getDeployStore({name,consistency:"strong"});
   return handleReport(request,{
     origin:site.origin,store,
+    evidence:(published?getStore:getDeployStore)({name:"safefi-testnet-evidence",consistency:"strong"}),
     lookup:async(id,now)=>{
       const history=getStore({name:"safefi-pilot-history",consistency:"strong"});
       const saved=await history.get("bsc-97-v1",{type:"json"});
