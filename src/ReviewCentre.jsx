@@ -7,6 +7,7 @@ import { isProduction, same } from "./claim-request.mjs";
 import { amountText, prepareApproval, exerciseMode, reviewAck } from "./review-centre.mjs";
 import "./ReviewCentre.css";
 import { ClaimEmail } from "./ClaimEmail.jsx";
+import { EvidencePicker, EvidenceDownloads, useEvidence } from "./ClaimEvidence.jsx";
 
 const short=a=>a.slice(0,8)+"…"+a.slice(-6);
 const time=t=>new Date(t).toLocaleString(undefined,{dateStyle:"medium",timeStyle:"short"});
@@ -74,7 +75,7 @@ export default function ReviewCentre(props){
           ["Confirm settlement","The second matching approval releases mock TestUSDT. Each monitor signs separately."]
         ]:[
           ["Follow your report","Choose a claim to see its history, set up optional email alerts or request a paid receipt."],
-          ["Respond privately","If the guardian requests evidence, reply here with details and an optional transaction link."],
+          ["Respond privately","If the guardian requests evidence, reply with details, files or a transaction link."],
           ["Check the outcome","A review is separate from a payout. Confirm payment in the public tracker."]
         ]).map(([label,desc],i)=><div className="rc-step" key={label}><b>0{i+1}</b><div><strong>{label}</strong><p>{desc}</p></div></div>)}
       </aside>
@@ -150,6 +151,7 @@ export function Inbox({api,monitor,wallet,getProvider}) {
   </>;
 }
 function FileView({api,monitor,wallet,getProvider,current,refresh,notify,reload,recordPayment}){
+  const attachments=useEvidence();
   const [file,display]=useState(null),[error,fail]=useState(""),[busy,lock]=useState(false);
   const [note,write]=useState(""),[link,attach]=useState(""),[confirm,check]=useState(false),[tx,setTx]=useState("");
   const alive=useRef(false),pending=useRef(false),payment=useRef(null),settled=useRef(false);
@@ -208,7 +210,7 @@ function FileView({api,monitor,wallet,getProvider,current,refresh,notify,reload,
   },[tx,paid?.hash]);
   async function act(event,approve=false){
     event.preventDefault();
-    if(pending.current||changed||!alive.current||paid)return;
+    if(pending.current||changed||!alive.current||paid||attachments.reading||attachments.error)return;
     pending.current=true;lock(true);fail("");
     try{
       if(approve){
@@ -229,9 +231,10 @@ function FileView({api,monitor,wallet,getProvider,current,refresh,notify,reload,
         if(!isHexString(hash,32))throw Error("Check the wallet activity before retrying.");
         if(alive.current)setTx(hash);
       }else{
-        await api({action:monitor?"caseReturn":"caseReply",coverageId,revision,note,link});
+        await api({action:monitor?"caseReturn":"caseReply",coverageId,revision,note,link,
+          ...(!monitor?{...attachments.metadata,...attachments.payload}:{})});
         if(!alive.current)return;
-        write("");attach("");display(null);
+        write("");attach("");attachments.reset();display(null);
         notify(monitor?"Recommendation rejected and returned to the guardian.":"Evidence sent to the guardian. Review resumed.");
         reload();
       }
@@ -244,6 +247,7 @@ function FileView({api,monitor,wallet,getProvider,current,refresh,notify,reload,
     {paid?<PaymentRecord paid={paid} purchaseHash={current.purchaseHash}/>:
       <a href={"#claims/"+current.purchaseHash}>View purchase and payment history →</a>}
     {!monitor&&<ClaimEmail key={coverageId} api={api} coverageId={coverageId} paid={!!paid}/>}
+    {!monitor&&<EvidenceDownloads files={file?.attachments} api={api} coverageId={coverageId}/>}
     {error&&<div className="ad-error" role="alert">{error} <button onClick={reload}>Refresh case</button></div>}
     {changed&&<p>{file?"Status changed. Refresh your inbox.":!error?"Opening case…":""}</p>}
     {!changed&&<>
@@ -282,8 +286,9 @@ function FileView({api,monitor,wallet,getProvider,current,refresh,notify,reload,
         <p>{monitor?"Return this proposal to the guardian for review. Once a vote is recorded, returning the proposal stops further approvals on this site and cannot undo the vote.":summary.update.text}</p>
         <label>{monitor?"Reason for the guardian":"Your response"}<textarea value={note} onChange={e=>write(e.target.value)} required minLength={10} maxLength={800} rows={4}/></label>
         {!monitor&&<label>BscScan testnet transaction link (optional)<input type="url" placeholder="https://testnet.bscscan.com/tx/…" value={link} onChange={e=>attach(e.target.value)}/></label>}
+        {!monitor&&<EvidencePicker state={attachments} disabled={busy}/>}
         <small>Leave out personal details, recovery phrases, private keys and passwords.</small>
-        <button disabled={busy||note.trim().length<10}>{monitor?"Reject and return":"Send evidence"}</button>
+        <button disabled={busy||note.trim().length<10||attachments.reading||!!attachments.error}>{monitor?"Reject and return":busy?"Sending evidence…":"Send evidence"}</button>
       </form>}
       <h3>Claim updates</h3>
       <ol className="ad-history">{[...updates].reverse().map((entry,i)=><li key={i}><strong>{statuses[entry.status]}</strong><p>{entry.text}</p><small>{time(entry.at)}</small></li>)}</ol>

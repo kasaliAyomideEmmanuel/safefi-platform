@@ -15,6 +15,7 @@ export default async function dashboard(request,context) {
   return handleAdmin(request,{
     origin:site.origin,
     reports:store("safefi-testnet-reports"),
+    evidence:store("safefi-testnet-evidence"),
     reviews:store("safefi-testnet-reviews"),
     applications:store("safefi-partner-applications"),
     partners:store("safefi-partner-decisions"),

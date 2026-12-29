@@ -3,6 +3,7 @@ import { formatUnits, hexlify, toUtf8Bytes, verifyMessage } from "ethers";
 import { useTracker } from "./ClaimTracker.jsx";
 import { isProduction, savedReport, normalize, reference, ReportError, same, statement, storageKey, types, unavailable, validateReceipt, windowSeconds } from "./claim-request.mjs";
 import "./ClaimForm.css";
+import { EvidencePicker, useEvidence } from "./ClaimEvidence.jsx";
 
 const short=v=>v.slice(0,8)+"…"+v.slice(-6);
 const amount=v=>formatUnits(v,6).replace(/\.0$/, "");
@@ -25,6 +26,8 @@ export default function ClaimForm({wallet,connectWallet,connecting,getProvider,e
   const {data,error,busy,refresh}=useTracker();
   const [selected,setSelected]=useState(purchaseHash || "");
   const [form,setForm]=useState(empty);
+  const attachments=useEvidence();
+  const fileBusy=attachments.reading||!!attachments.error;
   const [review,setReview]=useState(false);
   const [sending,setSending]=useState("");
   const [problem,setProblem]=useState("");
@@ -33,6 +36,13 @@ export default function ClaimForm({wallet,connectWallet,connecting,getProvider,e
   const mounted=useRef(true);
   const heading=useRef(null);
   const selectedTx=selected.toLowerCase();
+  const previousWallet=useRef(wallet);
+  useEffect(()=>{
+    if(previousWallet.current&&!same(previousWallet.current,wallet)){
+      attachments.reset();setReview(false);setForm(empty);setProblem("");
+    }
+    previousWallet.current=wallet;
+  },[wallet]);
   const rows=data?.rows || [];
   const row=rows.find(r=>r.purchase.hash===selectedTx);
   const owned=r=>same(wallet,r.recipient);
@@ -56,6 +66,7 @@ export default function ClaimForm({wallet,connectWallet,connecting,getProvider,e
     setForm(old=>({...old,[name]:value})); setProblem("");
   }
   function choose(value) {
+    attachments.reset();
     setSelected(value);setProblem("");setReview(false);setResult(null);setForm(empty);
     window.history.replaceState(null,"","#submit-claim"+(value?"/"+value:""));
   }
@@ -64,18 +75,19 @@ export default function ClaimForm({wallet,connectWallet,connecting,getProvider,e
     const report=normalize({
       coverageId:row.id,purchaseHash:row.purchase.hash,recipient:row.recipient,category:form.category,
       incidentTime:Math.floor(new Date(form.incident).getTime()/1000),loss:form.loss.trim(),description:form.description,
-      evidence:form.evidence,signedAt:time,agreed:form.agreed,
+      evidence:form.evidence,signedAt:time,agreed:form.agreed,...attachments.metadata,
     },time);
     validateReceipt(report,row,time);
     return report;
   }
   function confirm(e) {
     e.preventDefault();
+    if(fileBusy)return;
     try {build();setProblem("");setReview(true);}
     catch(err) {setProblem(err.message);}
   }
   async function submit() {
-    if(inFlight.current || stale || !allowed || !owned(row)) return;
+    if(inFlight.current || stale || !allowed || !owned(row) || fileBusy) return;
     inFlight.current=true;
     setProblem("");
     try {
@@ -95,13 +107,14 @@ export default function ClaimForm({wallet,connectWallet,connecting,getProvider,e
       const signature=await provider.request({method:"personal_sign",params:[hexlify(toUtf8Bytes(message)),row.recipient]});
       await checkAccount();
       if(!same(verifyMessage(message,signature),row.recipient)) throw new ReportError("The wallet signature did not match the recipient.");
-      setSending("Sending for review…");
+      setSending(report.files?"Uploading evidence and report…":"Sending for review…");
       const controller=new AbortController();
-      const timeout=setTimeout(()=>controller.abort(),30000);
+      const timeout=setTimeout(()=>controller.abort(),report.files?90000:30000);
       let payload;
       try {
         const res=await fetch("/.netlify/functions/submit-claim",{method:"POST",signal:controller.signal,
-          headers:{"Content-Type":"application/json"},body:JSON.stringify({report,signature})});
+          headers:{"Content-Type":"application/json"},body:JSON.stringify({report,signature,...attachments.payload})});
+        if(res.status===413)throw new ReportError("Files are too large. Edit the report and try smaller copies.");
         if(res.status===429) throw new ReportError("Please wait a minute before trying again.");
         payload=await res.json();
         if(!res.ok) throw new ReportError(payload.error || "The report was not accepted. Check the details and try again.");
@@ -110,7 +123,7 @@ export default function ClaimForm({wallet,connectWallet,connecting,getProvider,e
       } finally {clearTimeout(timeout);}
       const acknowledgement={reference:payload.reference,receivedAt:payload.receivedAt};
       try {localStorage.setItem(storageKey(row),JSON.stringify(acknowledgement));} catch { /* reference still visible */ }
-      setResult({...acknowledgement,duplicate:payload.duplicate});setForm(empty);
+      setResult({...acknowledgement,duplicate:payload.duplicate,fileCount:report.files?.length});setForm(empty);attachments.reset();
     } catch(err) {
       setProblem(err?.code===4001?"Signature cancelled. Your report was not sent." :
         err instanceof ReportError ? err.message :
@@ -140,6 +153,7 @@ export default function ClaimForm({wallet,connectWallet,connecting,getProvider,e
             <span aria-hidden="true">✓</span><h2>{result?.duplicate || !result?"Already submitted":"Submitted for review"}</h2>
             <p>{result?.duplicate?"Your original report is on file. No new information was saved.":"Save this reference for your records."}</p>
             <strong>{complete.reference}</strong>
+            {!result?.duplicate&&!!result?.fileCount&&<p>{result.fileCount} {result.fileCount===1?"file":"files"} saved privately. View in My claim updates.</p>}
             <p>Received {new Date(complete.receivedAt).toLocaleString()}</p>
           </div>
           <p>Submission does not guarantee a payout. The public tracker shows monitor approvals and mock payments. Your incident details stay out of that feed.</p>
@@ -197,15 +211,16 @@ export default function ClaimForm({wallet,connectWallet,connecting,getProvider,e
                 placeholder="Describe what you did, what you expected and what happened instead."/>
               <small>At least 30 characters · {form.description.length}/1,600</small>
             </div>
+            <EvidencePicker state={attachments}/>
             <div className="cf-group"><label htmlFor="cf-evidence">Public evidence link <span>Optional</span></label>
               <input type="url" id="cf-evidence" maxLength={512} value={form.evidence} onChange={e=>change("evidence",e.target.value)} placeholder="https://testnet.bscscan.com/tx/…"/>
               <small>Your purchase receipt is attached automatically. You can add a public explorer or incident report link.</small>
             </div>
             <p className="cf-warning">Never include private keys, seed phrases, passwords, personal details or private links.</p>
             <label className="cf-check"><input required type="checkbox" checked={form.agreed} onChange={e=>change("agreed",e.target.checked)}/>
-              <span>I confirm this report is accurate and consent to SafeFi storing it for manual testnet review. I understand payment is not guaranteed.</span>
+              <span>I confirm this report is accurate and consent to SafeFi storing it and any attached files for manual testnet review. I understand payment is not guaranteed.</span>
             </label>
-            <button type="submit" className="cf-primary" disabled={!allowed}>Review claim →</button>
+            <button type="submit" className="cf-primary" disabled={!allowed||fileBusy}>Review claim →</button>
           </form>}
           {review && !blocked && <>
             <h2>Incident details</h2>
@@ -215,6 +230,7 @@ export default function ClaimForm({wallet,connectWallet,connecting,getProvider,e
               <DataRow name="Estimated loss">{form.loss} TestUSDC</DataRow>
             </dl>
             <p className="cf-narrative">{form.description}</p>
+            <EvidencePicker state={attachments} review/>
             {form.evidence && <p className="cf-link">Evidence · {form.evidence}</p>}
             <p>Check the receipt and sign one message to confirm the report. No transaction, gas fee or spending approval is required.</p>
             <div className="cf-actions">

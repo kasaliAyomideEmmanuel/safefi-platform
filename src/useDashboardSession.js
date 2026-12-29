@@ -7,7 +7,7 @@ import { caseAccount, caseMessage } from "./review-centre.mjs";
 
 async function request(body,token) {
   const controller=new AbortController();
-  const timer=setTimeout(()=>controller.abort(),32000);
+  const timer=setTimeout(()=>controller.abort(),body.uploads||["claimantFile","guardianFile"].includes(body.action)?90000:32000);
   try {
     const res=await fetch("/.netlify/functions/claim-admin",{method:"POST",cache:"no-store",credentials:"same-origin",
       headers:{"Content-Type":"application/json",...(token?{Authorization:"Bearer "+token}:{})},body:JSON.stringify(body),signal:controller.signal});

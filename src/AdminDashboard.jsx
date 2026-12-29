@@ -7,6 +7,7 @@ import { same, windowSeconds } from "./claim-request.mjs";
 import { useTracker } from "./ClaimTracker.jsx";
 import { pilot } from "./claim-index.mjs";
 import "./AdminDashboard.css";
+import { EvidenceDownloads } from "./ClaimEvidence.jsx";
 import { useDashboardSession } from "./useDashboardSession.js";
 import PartnerBoard from "./PartnerBoard.jsx";
 
@@ -217,6 +218,7 @@ function CasePanel({item,api,update,remember,busy,synced,receipt,offline,paused}
     </div>
     {paid&&<PaymentRecord paid={paid} purchaseHash={report.purchaseHash} exercise={paid.exercise||!!(matches&&exerciseReceipt(receipt))}/>}
     <h3>Incident report</h3><p className="ad-note" dir="auto">{report.description}</p>
+    <EvidenceDownloads files={detail.attachments} api={api} coverageId={report.coverageId} guardian/>
     {!paid&&<Findings audit={audit} block={audit?.block}/>}
     {report.evidence && <div className="ad-evidence"><small>External evidence from claimant · unverified</small><a target="_blank" rel="noopener noreferrer nofollow" href={report.evidence}>{report.evidence} ↗</a></div>}
     <details><summary>Purchase &amp; verification</summary>
