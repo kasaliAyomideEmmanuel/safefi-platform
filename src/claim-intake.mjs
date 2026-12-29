@@ -1,4 +1,6 @@
 import { verifyMessage } from "ethers";
+import { maxEnvelope, EvidenceError } from "./evidence.mjs";
+import { validateBundle, commitBundle } from "./evidence-store.mjs";
 import { verifyPurchase } from "./coverage-service.mjs";
 import { investigate } from "./review-centre.mjs";
 import { advance, checkpoint, groupReceipts, logEndpoint, readEndpoint, rpcClient, verifyRows, pilot } from "./claim-index.mjs";
@@ -34,23 +36,26 @@ export async function lookupReceipt(saved, coverageId, now) {
 }
 
 const respond=(status,body)=>Response.json(body,{status,headers:{"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"}});
-export async function handleReport(request,{origin,lookup,store,now=Math.floor(Date.now()/1000)}) {
+export async function handleReport(request,{origin,lookup,store,evidence,now=Math.floor(Date.now()/1000)}) {
   if(request.method!=="POST") return respond(405,{error:"POST required."});
   if(!origin || request.headers.get("origin")!==origin) return respond(403,{error:"Please use the SafeFi claim form."});
   if(request.headers.get("content-type")?.split(";")[0].trim()!=="application/json")
     return respond(415,{error:"Expected a JSON report."});
   try {
-    if(Number(request.headers.get("content-length"))>12000) throw new ReportError("Report too large.",413);
+    if(Number(request.headers.get("content-length"))>maxEnvelope) throw new ReportError("Report too large.",413);
     const raw=await request.text();
-    if(Buffer.byteLength(raw)>12000) throw new ReportError("Report too large.",413);
+    if(Buffer.byteLength(raw)>maxEnvelope) throw new ReportError("Report too large.",413);
     let body;
     try { body=JSON.parse(raw); } catch { throw new ReportError("Invalid report format."); }
+    if(Buffer.byteLength(raw)>12000&&(!Array.isArray(body?.uploads)||
+       Buffer.byteLength(JSON.stringify({...body,uploads:[]}))>12000))throw new ReportError("Report too large.",413);
     const report=normalize(body?.report,now);
     const message=statement(report,origin);
     if(typeof body.signature!=="string" || !/^0x[0-9a-f]{130}$/i.test(body.signature)) throw new ReportError("Invalid wallet signature.",403);
     let signer;
     try { signer=verifyMessage(message,body.signature); } catch { /* reject below */ }
     if(!same(signer,report.recipient)) throw new ReportError("The signature must come from the purchase recipient.",403);
+    validateBundle(report.files,body.uploads);
 
     const {row,block,time}=await lookup(report.coverageId,now);
     validateReceipt(report,row,Math.max(now,time));
@@ -61,12 +66,14 @@ export async function handleReport(request,{origin,lookup,store,now=Math.floor(D
       report,signature:body.signature,origin,partnerToken:row.partner,verifiedRecipient:signer,settlement:pilot.usdtClaimSettlement,
       investigation:investigate(report,row,Math.max(now,time))};
     // A conditional write serializes concurrent requests for the same receipt.
-    const {modified}=await store.setJSON(key,record,{onlyIfNew:true});
+    const {modified}=await commitBundle({evidence},row.id,body.uploads,extra=>
+      store.setJSON(key,{...record,...extra},{onlyIfNew:true}));
     if(modified) return respond(201,{reference:ref,receivedAt,duplicate:false});
     const prior=await store.get(key,{type:"json"});
     if(prior?.reference!==ref || !same(prior.verifiedRecipient,signer) || !prior.receivedAt) throw Error("Storage conflict");
     return respond(200,{reference:ref,receivedAt:prior.receivedAt,duplicate:true});
   } catch(err) {
+    if(err instanceof EvidenceError) return respond(400,{error:err.message});
     if(err instanceof ReportError) return respond(err.status,{error:err.message});
     // No request body, narrative, wallet signature or upstream errors in logs.
     return respond(503,{error:"We could not confirm receipt. Retry with the same purchase. A retry cannot create a second report."});

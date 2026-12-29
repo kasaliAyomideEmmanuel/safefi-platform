@@ -1,4 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
+import { maxEnvelope, EvidenceError, manifest } from "./evidence.mjs";
+import { validateBundle, commitBundle, evidenceList, readEvidence } from "./evidence-store.mjs";
 import { emailSettings, stopEmail } from "./claim-email.mjs";
 import { pilot } from "./claim-index.mjs";
 import { applicantView, partnerAdmin } from "./partner-service.mjs";
@@ -77,7 +79,17 @@ export async function readCase(key,{reports,reviews},full=false) {
   if(!Object.hasOwn(moves,status)) throw Error("Invalid state");
   const {recipient,category,loss,purchaseHash,coverageId}=checked;
   const summary={reference:ref,receivedAt,recipient,category,loss,purchaseHash,coverageId,status,revision:history.length};
-  return full ? {summary,report:checked,history,etag:stored?.etag} : summary;
+  return full ? {summary,report:checked,history,etag:stored?.etag,bundle:record.bundle} : summary;
+}
+
+async function download(body,record,env){
+  try{
+    const result=await readEvidence(env.evidence,record,body);
+    return result?reply(200,result):fail(404,"File unavailable. Refresh the case.");
+  }catch{return fail(503,"Could not verify this file. Try again later.");}
+}
+function detailView(record){
+  return {history:record.history.map(({bundle,...entry})=>entry),attachments:evidenceList(record)};
 }
 
 function fresh(found,now){
@@ -121,6 +133,7 @@ async function review(body,env) {
   const key=reportKey(coverageId), current=await readCase(key,env,true);
   if(!current) return fail(404,"Report not found.");
   const {summary,report,history,etag}=current;
+  if(action==="guardianFile")return download(body,current,env);
   if(action==="detail") {
     let analysis=null,payout=null;
     try {
@@ -129,7 +142,7 @@ async function review(body,env) {
       payout=verifiedPayout(summary,found.row,found.block);
       analysis={...investigate(report,found.row,Math.max(env.now,found.time),history,env.monitors),block:found.block};
     } catch { /* Keep notes available while the index catches up. */ }
-    return reply(200,{summary:withPayment(summary,payout),report,history,analysis});
+    return reply(200,{summary:withPayment(summary,payout),report,...detailView(current),analysis});
   }
   if(revision!==history.length) return conflict();
   const from=summary.status;
@@ -172,7 +185,7 @@ async function review(body,env) {
   const updated=[...history,entry];
   const saved=await env.reviews.setJSON(key,{history:updated},etag?{onlyIfMatch:etag}:{onlyIfNew:true});
   if(!saved.modified) return conflict();
-  return reply(200,{summary:{...summary,status:to,revision:updated.length},report,history:updated});
+  return reply(200,{summary:{...summary,status:to,revision:updated.length},report,...detailView({...current,history:updated})});
 }
 
 function cleanText(input){
@@ -221,6 +234,7 @@ async function caseOperation(body,env,user){
   if(!isHexString(coverageId,32)||coverageId!==coverageId.toLowerCase())return fail(400,"Invalid receipt.");
   const key=reportKey(coverageId),record=await readCase(key,env,true);
   if(!record||!visibleTo(record,user))return fail(404,"No matching case for this wallet.");
+  if(action==="claimantFile")return monitor?fail(403,"Recipient access required."):download(body,record,env);
   if(action.startsWith("email")){
     if(monitor)return fail(403,"Only the claim recipient can manage email updates.");
     if(!env.contacts)return fail(503,"Email settings unavailable.");
@@ -232,6 +246,13 @@ async function caseOperation(body,env,user){
   if(action!=="caseRead"&&body.revision!==history.length)return conflict();
   if(action==="caseReply"||action==="caseReturn"){
     if(monitor!==(action==="caseReturn")||summary.status!==(monitor?"ready":"evidence"))return fail(403,"This action is unavailable.");
+    validateBundle(body.files,body.uploads);
+    const files=body.files?manifest(body.files):null;
+    if(files){
+      const prior=evidenceList(record);
+      if(prior.length+files.length>12)return fail(400,"This claim can hold up to 12 files in total.");
+      if(files.some(f=>prior.some(p=>p.hash===f.hash)))return fail(400,"You already submitted one of these files. Remove the duplicate.");
+    }
     const note=cleanText(body.note);
     if(!note)return fail(400,"Enter 10 to 800 characters without secrets or long hexadecimal values.");
     let link="";
@@ -245,11 +266,13 @@ async function caseOperation(body,env,user){
     paymentFor(summary,row,found.block);
     const entry={kind:monitor?"return":"response",actor:user.wallet,from:summary.status,to:"review",
       at:new Date(env.now*1000).toISOString(),note,link};
-    const saved=await env.reviews.setJSON(key,{history:[...history,entry]},{onlyIfMatch:etag});
+    const saved=await commitBundle(env,coverageId,body.uploads,extra=>env.reviews.setJSON(key,
+      {history:[...history,files?{...entry,files,...extra}:entry]},{onlyIfMatch:etag}));
     return saved.modified?reply(200,{saved:true}):conflict();
   }
   if(action==="casePrepare"&&!monitor)return fail(403,"Assigned monitor access required.");
   const result={summary:caseSummary(record),updates:updateFeed(record)};
+  if(!monitor)result.attachments=evidenceList(record);
   if(!monitor)result.responses=history.filter(h=>h.kind==="response").map(({at,note,link})=>({at,note,link}));
   let found;
   try {found=await env.lookup(coverageId,env.now);}
@@ -303,11 +326,14 @@ export async function handleAdmin(request,options) {
   if(!origin || request.headers.get("origin")!==origin ||
     !/^application\/json(?:;|$)/i.test(request.headers.get("content-type")||"")) return fail(403,"Use the SafeFi dashboard.");
   try {
-    if(Number(request.headers.get("content-length"))>6400) return fail(413,"Request too large.");
+    if(Number(request.headers.get("content-length"))>maxEnvelope) return fail(413,"Request too large.");
     const text=await request.text();
-    if(Buffer.byteLength(text)>6400) return fail(413,"Request too large.");
+    if(Buffer.byteLength(text)>maxEnvelope) return fail(413,"Request too large.");
     let body;
     try {body=JSON.parse(text);} catch {return fail(400,"Invalid request.");}
+    if(Buffer.byteLength(text)>6400&&(body?.action!=="caseReply"||!Array.isArray(body.uploads)||
+       Buffer.byteLength(JSON.stringify({...body,uploads:[]}))>6400))return fail(413,"Request too large.");
+    if(body?.action!=="caseReply"&&(body?.files!==undefined||body?.uploads!==undefined))return fail(400,"Files are only accepted with a requested reply.");
     if(body?.action==="challenge" || body?.action==="login") return await authenticate(request,body,env);
     if(body?.action==="caseChallenge" || body?.action==="caseLogin"){
       const identity=caseAccount(body.role,body.wallet,env.monitors);
@@ -318,7 +344,7 @@ export async function handleAdmin(request,options) {
       const result=await stopEmail(body,env.contacts);
       return reply(result.status,result.data);
     }
-    if(["caseQueue","caseRead","caseReply","caseReturn","casePrepare","caseLogout","emailStatus","emailStart","emailVerify","emailOff"].includes(body?.action)){
+    if(["caseQueue","caseRead","caseReply","caseReturn","casePrepare","caseLogout","claimantFile","emailStatus","emailStart","emailVerify","emailOff"].includes(body?.action)){
       const session=await readSession(request,env,"case");
       if(!session||!caseAccount(session.project.role,session.project.wallet,env.monitors))return fail(401,"Sign in again to open your cases.");
       if(body.action==="caseLogout"){await env.sessions.setJSON(session.key,{revoked:true});return reply(200,{locked:true});}
@@ -339,9 +365,10 @@ export async function handleAdmin(request,options) {
     if(portal) return await applicantView(env,session.project);
     if(["partnerQueue","partnerDetail","partnerDecision"].includes(body?.action)) return await partnerAdmin(body,env);
     if(body?.action==="queue") return await queue(env,body);
-    if(body?.action==="detail" || body?.action==="review") return await review(body,env);
+    if(["detail","review","guardianFile"].includes(body?.action)) return await review(body,env);
     return fail(400,"Unknown operation.");
-  } catch {
+  } catch(error) {
+    if(error instanceof EvidenceError)return fail(400,error.message);
     return fail(503,"Unable to verify the records. Refresh before trying again.");
   }
 }

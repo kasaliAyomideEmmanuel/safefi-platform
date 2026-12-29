@@ -1,5 +1,6 @@
 import { formatUnits, getAddress, id, isHexString, parseUnits } from "ethers";
 import { pilot } from "./claim-index.mjs";
+import { manifest } from "./evidence.mjs";
 
 export const windowSeconds = 30*86400;
 export const types = ["Token transfer failed", "Unexpected token amount", "Trading or liquidity issue", "Suspected contract incident", "Other incident"];
@@ -42,7 +43,10 @@ function evidenceLink(raw) {
 export function normalize(input,now) {
   check(input && typeof input==="object" && !Array.isArray(input),"Missing report.");
   const {coverageId,purchaseHash,recipient,category,incidentTime,loss,description,evidence,signedAt,agreed}=input;
-  check(Object.keys(input).length===10 && agreed===true,"Confirm the testnet terms before submitting.");
+  const attached=Object.hasOwn(input,"files");
+  check(Object.keys(input).length===(attached?11:10) && agreed===true,"Confirm the testnet terms before submitting.");
+  const files=attached?manifest(input.files):[];
+  check(!attached||files.length>0,"Choose a file or remove the empty attachment list.");
   check(isHexString(coverageId,32) && isHexString(purchaseHash,32) && isHexString(recipient,20),"Invalid purchase details.");
   check(types.includes(category),"Select an incident type.");
   check(Number.isSafeInteger(incidentTime) && incidentTime>0 && incidentTime<=now,"Choose an incident time that has already passed.");
@@ -57,7 +61,7 @@ export function normalize(input,now) {
   check(Number.isSafeInteger(signedAt) && signedAt>=now-600 && signedAt<=now+60,"The signature has expired or your clock is incorrect. Check the time and sign again.");
   return {coverageId:coverageId.toLowerCase(),purchaseHash:purchaseHash.toLowerCase(),recipient:getAddress(recipient.toLowerCase()),
     category,incidentTime,loss:formatUnits(parseUnits(loss,6),6),description:description.trim().replace(/\r\n?/g,"\n"),
-    evidence:evidenceLink(evidence.trim()),signedAt,agreed:true};
+    evidence:evidenceLink(evidence.trim()),signedAt,agreed:true,...(attached?{files}:{})};
 }
 
 export function validateReceipt(report,row,now) {
@@ -81,6 +85,7 @@ export function statement(report,origin,settlement=pilot.usdtClaimSettlement) {
     "Purchase: "+report.purchaseHash,
     "Incident: "+report.category+" at "+new Date(report.incidentTime*1000).toISOString(),
     "Estimated loss: "+report.loss+" TestUSDC",
+    ...(report.files?["Private attachments: "+report.files.length+" (included in the report hash)"]:[]),
     "Report hash: "+id(JSON.stringify(report)),
     "Issued: "+new Date(report.signedAt*1000).toISOString(),
     "Valid for 10 minutes. This message requests a manual review only. It cannot authorize a transfer or a payout.",

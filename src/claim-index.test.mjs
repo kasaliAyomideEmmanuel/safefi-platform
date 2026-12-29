@@ -1407,3 +1407,150 @@ test("Zoho accepts only the fixed sender, text-only emails, and documented succe
   status=500;await assert.rejects(send(m));status=201;await assert.rejects(send(m));
   assert.equal(zohoSender(""),null);
 });
+
+import { checkNames, checkFile, describeFile, encodeFile, manifest, maxBytes } from "./evidence.mjs";
+
+function exampleFile(name,bytes){
+  const data=typeof bytes==="string"?new TextEncoder().encode(bytes):bytes;
+  return {meta:describeFile(name,data),content:encodeFile(data)};
+}
+const proofImage=exampleFile("receipt.png",Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=","base64"));
+const proofCSV=exampleFile("transfer.csv","hash,amount\n"+openRow.purchase.hash+",1.5");
+const proofPDF=exampleFile("proof.pdf","%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n");
+const attachmentBody=(...items)=>({files:items.map(f=>f.meta),uploads:items.map(f=>f.content)});
+async function evidenceCase(){
+  const auth=await setupAdmin();
+  const {env}=auth;
+  env.evidence=memoryStore();
+  env.evidence.delete=async key=>env.evidence.data.delete(key);
+  env.reports.data.clear();
+  const {files,uploads}=attachmentBody(proofImage,proofCSV,proofPDF);
+  const body={...await signed({...details,files}),uploads};
+  const submit=b=>post(b,{...env,store:env.reports});
+  return {...auth,body,submit};
+}
+test("evidence binds the file list and exact bytes to the signed recipient report",async()=>{
+  const {submit,body,env}=await evidenceCase();
+  const renamed=structuredClone(body);
+  renamed.report.files[0].name="other.png";
+  assert.equal((await submit(renamed)).status,403);
+  assert.equal((await submit({...body,uploads:[...body.uploads].reverse()})).status,400);
+  assert.equal((await submit({...body,uploads:undefined})).status,400);
+  assert.equal((await submit({...body,uploads:["?",...body.uploads.slice(1)]})).status,400);
+  assert.equal((await submit({...await signed(),uploads:body.uploads})).status,400);
+  assert.equal(env.evidence.data.size,0);
+  const concurrent=await Promise.all([submit(body),submit(body)]);
+  assert.deepEqual(concurrent.map(r=>r.status).sort(),[200,201]);
+  for(const r of concurrent)assert.doesNotMatch(await r.text(),/receipt\.png|proof\.pdf|uploads|bundle/);
+  assert.equal(env.evidence.data.size,1);
+  assert.equal(env.reports.data.size,1);
+  assert.ok(!JSON.stringify([...env.reports.data]).includes(proofImage.content));
+});
+test("private downloads require the claimant or guardian and the exact case and file",async()=>{
+  const {submit,body,env,send,ask}=await evidenceCase();
+  assert.equal((await submit(body)).status,201);
+  const self=await signIntoCases(send,"claimant",recipient);
+  const stranger=await signIntoCases(send,"claimant",Wallet.createRandom());
+  const meta=(await (await ask("detail",caseId)).json()).attachments;
+  assert.equal(meta.length,3);
+  assert.deepEqual((await (await self("caseRead",caseId)).json()).attachments,meta);
+  const params={...caseId,source:0,index:0,hash:meta[0].hash};
+  for(const [call,action] of [[self,"claimantFile"],[ask,"guardianFile"]]){
+    const res=await call(action,params);
+    assert.equal(res.status,200);
+    assert.match(res.headers.get("cache-control"),/no-store/);
+    assert.equal((await res.json()).content,proofImage.content);
+    for(const change of [{index:1},{source:1},{hash:proofPDF.meta.hash},{coverageId:latest.id}])
+      assert.equal((await call(action,{...params,...change})).status,404);
+  }
+  assert.equal((await stranger("claimantFile",params)).status,404);
+  assert.equal((await send("guardianFile",params)).status,401);
+  assert.equal((await self("guardianFile",params)).status,401);
+  assert.equal((await ask("claimantFile",params)).status,401);
+  const {call:partner}=await (await openPortal({send},Wallet.createRandom())).enter();
+  assert.equal((await partner("claimantFile",params)).status,401);
+  assert.equal((await partner("guardianFile",params)).status,401);
+  for(const res of [await ask("queue"),await self("caseQueue"),await ask("detail",caseId),await self("caseRead",caseId)]){
+    const text=await res.text();
+    assert.doesNotMatch(text,/bundle|uploads/);
+    assert.ok(!text.includes(proofImage.content));
+  }
+  [...env.evidence.data.values()][0].data[0]=proofCSV.content;
+  assert.equal((await self("claimantFile",params)).status,503);
+  env.now+=sessionTTL;
+  assert.equal((await self("claimantFile",params)).status,401);
+  assert.equal((await ask("guardianFile",params)).status,401);
+});
+test("only requested evidence replies accept new uploads and monitor summaries omit files",async()=>{
+  const {submit,body,env,change,send,ask}=await evidenceCase();
+  const m1=Wallet.createRandom(),m2=Wallet.createRandom();
+  env.monitors=[recipient.address,m1.address,m2.address];
+  assert.equal((await submit(body)).status,201);
+  const self=await signIntoCases(send,"claimant",recipient);
+  const more=exampleFile("export.json",JSON.stringify({hash:openRow.purchase.hash}));
+  const reply={...caseId,note:"My additional transfer record is attached.",revision:0,...attachmentBody(more)};
+  assert.equal((await self("caseReply",reply)).status,403);
+  await change(0,"review");await change(1,"evidence");
+  reply.revision=2;
+  assert.equal((await self("caseReply",{...reply,...attachmentBody(proofCSV)})).status,400);
+  assert.equal((await self("caseReply",{...reply,uploads:[]})).status,400);
+  const results=await Promise.all([self("caseReply",reply),self("caseReply",reply)]);
+  assert.deepEqual(results.map(r=>r.status).sort(),[200,409]);
+  assert.equal(env.evidence.data.size,2);
+  const data=await (await ask("detail",caseId)).json();
+  assert.equal(data.attachments.length,4);
+  assert.equal(data.history[2].bundle,undefined);
+  const params={...caseId,index:0,source:3,hash:more.meta.hash};
+  assert.equal((await (await ask("guardianFile",params)).json()).content,more.content);
+  assert.equal((await (await self("claimantFile",params)).json()).content,more.content);
+  assert.equal((await change(3,"ready",{amount:"1.1"})).status,200);
+  const monitor=await signIntoCases(send,"monitor",m1);
+  assert.equal((await monitor("claimantFile",params)).status,403);
+  assert.equal((await monitor("guardianFile",params)).status,401);
+  assert.doesNotMatch(await (await monitor("caseRead",caseId)).text(),/attachments|receipt\.png|export\.json|bundle/);
+  assert.equal((await monitor("caseReturn",{...reply,revision:4})).status,400);
+  assert.equal((await self("caseReply",{...reply,revision:4})).status,403);
+});
+import { composeUpdate as evidenceEmail } from "./claim-email.mjs";
+test("claim emails omit private evidence and the original no-file signature remains valid",async()=>{
+  const {env,submit,body}=await evidenceCase();
+  assert.equal((await submit(body)).status,201);
+  const record=await fullCase([...env.reports.data.keys()][0],env,true);
+  const update=evidenceEmail({recipient:recipient.address,initial:true,cursor:0,subscription:"test"},record,openRow,checkpoint.block,at);
+  assert.match(update.mail.subject,/Received/);
+  const data=JSON.stringify(update.mail);
+  for(const meta of body.report.files){
+    assert.equal(data.includes(meta.name),false);
+    assert.equal(data.includes(meta.hash),false);
+  }
+  assert.equal(data.includes(record.bundle),false);
+  const legacy=normalize(details,at);
+  assert.equal(Object.hasOwn(legacy,"files"),false);
+  assert.doesNotMatch(statement(legacy,origin),/attachments/);
+});
+test("content validation rejects damaged files, active documents, unsafe names and duplicates",()=>{
+  for(const [name,content] of [
+    ["x.png","abc"],["x.jpeg","plain text"],["x.webp","abc"],["x.svg","<svg/>"],
+    ["x.pdf","%PDF-1.4\n1 0 obj\n<< /Java#53cript >>\nendobj\n%%EOF"],
+    ["x.csv","not csv"],["x.txt","<html>"],["x.txt","password=secret"],["x.json","{bad"],
+    ["../x.txt","ok"],["x.exe","abc"],["x.txt",""],["x.txt","\u0000"]]){
+    assert.throws(()=>exampleFile(name,content));
+  }
+  assert.throws(()=>manifest([proofCSV.meta,proofCSV.meta]));
+  assert.throws(()=>checkNames(Array(4).fill(proofImage.meta)));
+  assert.throws(()=>checkNames([{name:"x.png",size:maxBytes},{name:"y.txt",size:1}]));
+  assert.throws(()=>checkFile(proofImage.meta,proofCSV.content));
+});
+test("maximum size uploads round trip and a failed file write cannot acknowledge a report",async()=>{
+  const {env,submit,ask}=await evidenceCase();
+  const file=exampleFile("large.txt","a".repeat(maxBytes));
+  const body={...await signed({...details,files:[file.meta]}),uploads:[file.content]};
+  const saved=env.evidence;
+  env.evidence={setJSON:async()=>{throw Error("private storage error")}};
+  assert.equal((await submit(body)).status,503);
+  assert.equal(env.reports.data.size,0);
+  env.evidence=saved;
+  assert.equal((await submit(body)).status,201);
+  const res=await ask("guardianFile",{...caseId,index:0,source:0,hash:file.meta.hash});
+  assert.equal((await res.json()).content.length,file.content.length);
+});
