@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import { maxEnvelope, EvidenceError, manifest } from "./evidence.mjs";
 import { validateBundle, commitBundle, evidenceList, readEvidence } from "./evidence-store.mjs";
 import { emailSettings, stopEmail } from "./claim-email.mjs";
@@ -114,15 +114,36 @@ async function payments(env,rows){
   }catch{return {rows,unavailable:true};}
 }
 
-async function queue(env,body) {
+// Only the authenticated guardian queue receives these comparison tags.
+// A session-specific namespace keeps tags comparable across pages, but not
+// across logins. Never read the underlying files or follow claimant links.
+function screeningTags(record,scope) {
+  const {summary,report,history}=record;
+  const tag=(kind,value)=>createHmac("sha256",scope).update("sf97/"+kind+"/"+value).digest("hex");
+  const links=[report.evidence,...history.filter(h=>h.kind==="response" && same(h.actor,report.recipient)).map(h=>h.link)];
+  const transactions=new Set();
+  for(const link of links){
+    const hash=/^https:\/\/testnet\.bscscan\.com\/tx\/(0x[0-9a-f]{64})\/?$/i.exec(link||"")?.[1]?.toLowerCase();
+    if(hash && hash!==report.purchaseHash)transactions.add(tag("tx",hash));
+  }
+  return {...summary,screen:{
+    purchase:tag("tx",report.purchaseHash),
+    files:[...new Set(evidenceList(record).map(f=>tag("file",f.hash)))],
+    transactions:[...transactions],
+    incident:tag("incident",JSON.stringify([report.recipient.toLowerCase(),report.category,report.incidentTime,report.loss]))
+  }};
+}
+
+async function queue(env,body,scope) {
   const {blobs}=await env.reports.list({prefix:"SF97-"});
   const keys=blobs.map(b=>b.key).filter(k=>validKey.test(k)).sort();
   const offset=body.offset??0;
   if(!Number.isSafeInteger(offset) || offset<0 || offset>keys.length) return fail(400,"Refresh the queue.");
   const page=keys.slice(offset,offset+40), rows=[];
   for(let i=0;i<page.length;i+=6) {
-    const group=await Promise.all(page.slice(i,i+6).map(key=>readCase(key,env)));
-    rows.push(...group.filter(Boolean));
+    const group=await Promise.all(page.slice(i,i+6).map(key=>readCase(key,env,true)));
+    if(group.some(record=>!record))throw Error("Incomplete guardian queue");
+    rows.push(...group.map(record=>screeningTags(record,scope)));
   }
   return reply(200,{...await payments(env,rows),total:keys.length,next:offset+page.length<keys.length?offset+page.length:null});
 }
@@ -364,7 +385,7 @@ export async function handleAdmin(request,options) {
     }
     if(portal) return await applicantView(env,session.project);
     if(["partnerQueue","partnerDetail","partnerDecision"].includes(body?.action)) return await partnerAdmin(body,env);
-    if(body?.action==="queue") return await queue(env,body);
+    if(body?.action==="queue") return await queue(env,body,session.key);
     if(["detail","review","guardianFile"].includes(body?.action)) return await review(body,env);
     return fail(400,"Unknown operation.");
   } catch(error) {

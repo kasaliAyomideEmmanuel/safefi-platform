@@ -37,6 +37,20 @@
 .ad-badge{display:inline-flex;padding:4px 9px;border-radius:20px;font-size:12px;font-weight:600;background:#263951;color:#d6e3f7}
 .ad-received{background:#163961;color:#8acbff}.ad-review{background:#372c58;color:#d3b7ff}.ad-evidence{background:#392d1c;color:#ffcb82}.ad-ready{background:#103b34;color:#6cf0c0}
 .ad-empty{min-height:320px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:12px}.ad-empty p{max-width:350px}.ad-empty svg{color:var(--teal)}
+.ad-board>article,.ad-board>.ad-empty{scroll-margin-top:100px}
+.ad-inbox .ad-screen-summary{margin-bottom:5px;color:#accbdd}.ad-screen-summary svg,.ad-risk h3 svg{color:var(--teal);margin-right:4px}
+.sf-review .ad-risk{display:grid;gap:9px;padding:16px 18px;margin:18px 0;border-radius:12px;border:1px solid #2b415c;background:#0a1628}
+.ad-risk .ad-row h3{margin:0;display:flex;align-items:center;gap:4px}
+.ad-priority{display:inline-block;border-radius:6px;font-weight:600;padding:4px 9px;font-size:12px;letter-spacing:.01em}
+.ad-priority-Routine{color:#bdddec;background:#152f44}.ad-priority-Review{color:#ffcf88;background:#422d19}.ad-priority-High{color:#ffb4c5;background:#472030}
+.ad-match{border-top:1px solid var(--edge);padding-top:12px;margin-top:4px}
+.ad-match .ad-row{flex-wrap:nowrap;align-items:baseline}.ad-match strong{color:#ffcf88;font-variant-numeric:tabular-nums;flex-shrink:0}
+.ad-risk p{font-size:13px;line-height:1.55}.ad-match p{margin:4px 0 9px}
+.ad-related{display:flex;flex-wrap:wrap;gap:7px;margin-bottom:4px}
+.ad-related button{color:#92e5e9;border-color:#26505f;font:12px/1.4 'DM Mono',monospace;background:#102639;min-height:36px}
+.sf-review .ad-explain{background:none;border:0;justify-self:start;padding:6px 0;color:var(--teal);font-size:13px}
+.ad-rules{display:grid;gap:7px;padding-top:10px;border-top:1px solid var(--edge)}
+@media(max-width:540px){.sf-review .ad-risk{padding:14px}.ad-related button{width:100%;min-height:42px}}
 .ad-detail>h2{margin:13px 0 6px;font-size:24px}.ad-detail h3{margin:20px 0 10px}
 .ad-facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));border-radius:12px;gap:14px;padding:19px;background:var(--bg);margin:20px 0}.ad-facts small{margin-bottom:4px}
 .ad-note{white-space:pre-wrap;line-height:1.65}.ad-detail>div.ad-evidence{margin-top:13px;background:var(--bg);padding:12px 14px;border-radius:9px}

@@ -1581,3 +1581,80 @@ test("maximum size uploads round trip and a failed file write cannot acknowledge
   const res=await ask("guardianFile",{...caseId,index:0,source:0,hash:file.meta.hash});
   assert.equal((await res.json()).content.length,file.content.length);
 });
+
+import { assessClaims } from "./claim-screening.mjs";
+
+const screenTag=n=>n.toString(16).padStart(64,"0");
+function screened(n,hours=0,fields={}){
+  return {coverageId:"0x"+screenTag(n),recipient:wallet,receivedAt:new Date(1700000000000+hours*3600000).toISOString(),
+    screen:{purchase:screenTag(n),files:[],transactions:[],incident:screenTag(100+n),...fields}};
+}
+test("only distinct reports count, and the wallet rule requires a single 24-hour interval",()=>{
+  const a=screened(1),b=screened(2,12),c=screened(3,24);
+  assert.equal(assessClaims([a,a,b]).get(a.coverageId).score,0);
+  const burst=assessClaims([c,a,{...b,recipient:wallet.toLowerCase()}]);
+  for(const r of [a,b,c])assert.equal(burst.get(r.coverageId).score,20);
+  assert.equal(assessClaims([a,b,screened(3,24.01)]).get(b.coverageId).score,0);
+  assert.equal(assessClaims([a,b,{...c,recipient:other}]).get(b.coverageId).score,0);
+  assert.equal(assessClaims([a,{...b,screen:null}]).size,0);
+});
+test("duplicate transactions, reused files and repeated incidents score once per rule and cap at 100",()=>{
+  const a=screened(1,0,{files:[screenTag(61),screenTag(62)]});
+  const b={...screened(2,48,a.screen),status:"paid"};
+  const c=screened(3,96,{transactions:[a.screen.purchase]});
+  const res=assessClaims([a,b,c]);
+  assert.deepEqual(res.get(a.coverageId).flags.map(f=>f.kind),["purchase","file","incident"]);
+  assert.equal(res.get(b.coverageId).score,100);
+  assert.equal(res.get(b.coverageId).level,"High");
+  assert.equal(res.get(c.coverageId).score,30);
+  assert.equal(res.get(c.coverageId).flags[0].related.length,2);
+  assert.equal(assessClaims([screened(1,0,{transactions:[a.screen.purchase]})]).get(a.coverageId).score,0);
+});
+test("the guardian can compare renamed files in requested replies and transaction links across reports privately",async()=>{
+  const {ask,env,change,submit,body,send}=await evidenceCase();
+  assert.equal((await submit(body)).status,201);
+  const self=await signIntoCases(send,"claimant",recipient);
+  assert.equal((await change(0,"review")).status,200);
+  assert.equal((await change(1,"evidence")).status,200);
+  const file=exampleFile("reply.txt","An isolated synthetic test of a repeated proof.");
+  const link="https://testnet.bscscan.com/tx/0x"+"cd".repeat(32);
+  assert.equal((await self("caseReply",{...caseId,revision:2,link,note:"Here is the transaction information.",...attachmentBody(file)})).status,200);
+  const stranger=Wallet.createRandom();
+  const row={...openRow,id:"0x"+screenTag(21),recipient:stranger.address,purchase:{...openRow.purchase,hash:"0x"+screenTag(82)}};
+  const renamed=exampleFile("renamed.txt","An isolated synthetic test of a repeated proof.");
+  const next=await signed({...details,recipient:row.recipient,coverageId:row.id,purchaseHash:row.purchase.hash,
+    evidence:link.replace(/cd/g,"CD")+"/",files:[renamed.meta]},stranger);
+  env.lookup=async()=>({row,rows:[row,openRow],time:at,block:checkpoint.block,paused:false});
+  assert.equal((await submit({...next,uploads:[renamed.content]})).status,201);
+  env.evidence.get=()=>{throw Error("Must not read file contents in the queue");};
+  const q=await (await ask("queue")).json();
+  assert.equal(q.rows.length,2);
+  const scores=assessClaims(q.rows);
+  for(const item of q.rows){
+    assert.equal(scores.get(item.coverageId).score,75);
+    assert.deepEqual(scores.get(item.coverageId).flags.map(f=>f.kind),["file","transaction"]);
+  }
+  const serialized=JSON.stringify(q);
+  for(const value of [file.meta.hash,renamed.meta.name,file.content,link,"Here is the transaction"])assert.equal(serialized.includes(value),false);
+  assert.equal((await self("queue")).status,401);
+  const inbox=await (await self("caseQueue")).json();
+  assert.equal(inbox.rows.length,1);assert.equal(inbox.rows[0].screen,undefined);
+  assert.equal((await (await self("caseRead",caseId)).json()).screen,undefined);
+  assert.equal((await send("queue")).status,401);
+});
+test("the same file tags are stable for one guardian session only",async()=>{
+  const first=await evidenceCase(),second=await evidenceCase();
+  for(const run of [first,second])assert.equal((await run.submit(run.body)).status,201);
+  const tags=async run=>(await (await run.ask("queue")).json()).rows[0].screen;
+  const tag=await tags(first);
+  assert.equal(tag.transactions.length,0);
+  assert.deepEqual(tag,await tags(first));
+  assert.notEqual(tag.files[0],(await tags(second)).files[0]);
+});
+test("matching reports on separate queue pages are compared and linked by full coverage ID",()=>{
+  const reports=Array.from({length:41},(_,i)=>screened(i+1,48*i,{files:[screenTag(i%40+400)]}));
+  const scores=assessClaims(reports);
+  assert.deepEqual(scores.get(reports[0].coverageId).flags[0].related,[reports[40].coverageId]);
+  assert.equal(scores.get(reports[1].coverageId).score,0);
+  assert.equal(scores.get(reports[40].coverageId).level,"Review");
+});
