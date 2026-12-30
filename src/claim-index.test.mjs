@@ -297,7 +297,34 @@ test("historical signed reports remain readable, but old signatures cannot submi
 });
 
 import { caseMessage, investigate, assigned, prepareApproval, settlementABI, monitors } from "./review-centre.mjs";
-import { exerciseReceipt, exerciseMode, exerciseAck, exerciseBlock, acceptsReview, alertHandoff, reviewAck } from "./review-centre.mjs";
+import { exerciseReceipt, exerciseMode, exerciseAck, exerciseBlock, acceptsReview, alertHandoff, evidenceHandoff, reviewAck } from "./review-centre.mjs";
+test("the evidence exercise is bound to its receipt, guardian handoff, amount, pair and explicit acknowledgement",()=>{
+  const coverageId="0x923ce0498e84fab84603b44e80a29e947d5bce605011ee8786a2deb3ffa27549";
+  const purchaseHash="0x1857200caae433e7b3fee4cc128f28a41238bf9d5e7b5af66ce1074166ee879f";
+  const purchase={hash:purchaseHash,block:151395141,time:1798589458};
+  const row={id:coverageId,purchase,buyer:wallet,recipient:wallet,gross:1000000n,premium:1000n,output:989010n,partner:pilot.partnerToken};
+  const report={coverageId,purchaseHash,recipient:wallet,loss:"0.01",incidentTime:purchase.time,category:types[4]};
+  const proposal={report,buyer:wallet,assigned:assigned(row),approvals:0,amount:"0.01",
+    packet:handoff(report,"0.01"),exerciseBlock:151397691};
+  assert(exerciseReceipt(row));
+  assert(!evidenceHandoff(row,report,[]));
+  for(const mismatch of [{id:latest.id},{buyer:other},{recipient:other},{partner:other},{premium:0n},
+    {output:1n},{gross:2n},{purchase:{...purchase,block:1}},{purchase:{...purchase,time:1}}])
+    assert(!exerciseReceipt({...row,...mismatch}));
+  for(const approvals of [0,1]){
+    const p={...proposal,approvals};
+    const ack=reviewAck(p);
+    assert.equal(exerciseMode(p),"exercise");
+    assert(ack?.includes(coverageId)&&acceptsReview(p,ack));
+    assert(!acceptsReview(p,undefined)&&!acceptsReview(p,exerciseAck));
+    assert(!acceptsReview({...p,packet:{...p.packet,incidentHash:purchaseHash}},ack));
+  }
+  for(const mismatch of [{exerciseBlock:undefined},{exerciseBlock:151013443},{buyer:other},{amount:"0.02"},{approvals:2},
+    {assigned:[wallet,guardian]},{report:{...report,coverageId:latest.id}},{report:{...report,purchaseHash:latest.purchase.hash}},
+    {report:{...report,recipient:other}},{packet:{...proposal.packet,contract:other}},{packet:{...proposal.packet,chainId:56}},
+    {packet:{...proposal.packet,amount:"20000"}}])
+    assert.equal(exerciseMode({...proposal,...mismatch}),"blocked");
+});
 
 test("the 0.01 notification test is limited to the finalized purchase, signed simulation and two exact monitors",async()=>{
   const coverageId="0xec56dd9c44d9e9aa7ba101a866e1c9b7b6f77d6f68212e2326cf134fa7e045d2";
