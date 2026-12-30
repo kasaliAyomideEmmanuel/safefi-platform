@@ -33,19 +33,48 @@ export function alertHandoff(row,report,last){
     last.buyer===exerciseRecipient && last.block===alertReviewBlock &&
     last.assigned?.length===2 && exercisePair.every((m,i)=>m===last.assigned[i]);
 }
+// One completed evidence exchange on BSC 97. The digest pins the private
+// narrative, attachments and review without publishing them to monitors.
+const evidenceId="0x923ce0498e84fab84603b44e80a29e947d5bce605011ee8786a2deb3ffa27549";
+const evidencePurchase="0x1857200caae433e7b3fee4cc128f28a41238bf9d5e7b5af66ce1074166ee879f";
+const evidenceTime=1798589458,evidenceReviewBlock=151397691;
+function evidenceReceipt(row){
+  return row.id===evidenceId && row.purchase?.hash===evidencePurchase && row.purchase.block===151395141 &&
+    row.purchase.time===evidenceTime && row.buyer===exerciseRecipient && row.recipient===exerciseRecipient &&
+    row.partner===pilot.partnerToken && row.gross===1000000n && row.premium===1000n && row.output===989010n;
+}
+export function evidenceHandoff(row,report,history){
+  if(!evidenceReceipt(row)||history.length!==4)return false;
+  const [start,request,response,last]=history;
+  return report.coverageId===evidenceId && report.purchaseHash===evidencePurchase && report.recipient===exerciseRecipient &&
+    report.category===types[4] && report.loss==="0.01" && report.incidentTime===evidenceTime && report.agreed===true &&
+    report.evidence==="" && report.files?.length===1 &&
+    start.actor===guardian && start.from==="received" && start.to==="review" &&
+    request.actor===guardian && request.from==="review" && request.to==="evidence" && request.question==="amount" &&
+    response.actor===exerciseRecipient && response.kind==="response" && response.from==="evidence" && response.to==="review" &&
+    response.link==="https://testnet.bscscan.com/tx/"+evidencePurchase && response.files?.length===1 &&
+    last.actor===guardian && last.from==="review" && last.to==="ready" && last.block===evidenceReviewBlock &&
+    last.buyer===exerciseRecipient && last.amount==="0.01" && last.assigned?.length===2 &&
+    exercisePair.every((m,i)=>m===last.assigned[i]) &&
+    id(JSON.stringify([report.description,report.files[0].hash,response.note,response.files[0].hash,last.brief]))===
+      "0xbf8dc868d05a5d64c580cb724689a5c5920308e79b20b2dc51fa0b49e3144181";
+}
 export function exerciseReceipt(row){
-  return alertReceipt(row) || (row.id===exerciseId && row.purchase?.hash===exercisePurchase &&
+  return evidenceReceipt(row) || alertReceipt(row) || (row.id===exerciseId && row.purchase?.hash===exercisePurchase &&
     row.buyer===exerciseRecipient && row.recipient===exerciseRecipient);
 }
 export function exerciseMode(proposal){
   const {report,packet,buyer,amount,assigned:pair,approvals}=proposal;
-  if(report.coverageId===alertId || report.purchaseHash===alertPurchase){
-    return report.coverageId===alertId && report.purchaseHash===alertPurchase &&
-      proposal.exerciseBlock===alertReviewBlock && isHexString(packet?.incidentHash,32) &&
-      report.incidentTime===alertTime && report.recipient===exerciseRecipient && buyer===exerciseRecipient &&
+  const evidence=report.coverageId===evidenceId || report.purchaseHash===evidencePurchase;
+  if(evidence || report.coverageId===alertId || report.purchaseHash===alertPurchase){
+    const expectedId=evidence?evidenceId:alertId;
+    const expectedTime=evidence?evidenceTime:alertTime;
+    return report.coverageId===expectedId && report.purchaseHash===(evidence?evidencePurchase:alertPurchase) &&
+      proposal.exerciseBlock===(evidence?evidenceReviewBlock:alertReviewBlock) && isHexString(packet?.incidentHash,32) &&
+      report.incidentTime===expectedTime && report.recipient===exerciseRecipient && buyer===exerciseRecipient &&
       report.loss==="0.01" && report.category===types[4] && amount==="0.01" &&
-      packet?.amount==="10000" && packet.coverageId===alertId && packet.recipient===exerciseRecipient &&
-      packet.incidentTime===alertTime && packet.claimId===id("SafeFi mock-USDT pilot:"+alertId) &&
+      packet?.amount==="10000" && packet.coverageId===expectedId && packet.recipient===exerciseRecipient &&
+      packet.incidentTime===expectedTime && packet.claimId===id("SafeFi mock-USDT pilot:"+expectedId) &&
       packet.chainId===97 && packet.contract===exerciseContract && pilot.usdtClaimSettlement===exerciseContract &&
       pilot.testUsdt==="0xC694e7aB3c16616A30778997F17a0d77DEBbCfb7" &&
       (approvals===0 || approvals===1) && pair?.length===2 && exercisePair.every((m,i)=>m===pair[i])
@@ -64,6 +93,8 @@ export function exerciseMode(proposal){
 }
 export function reviewAck(proposal){
   if(exerciseMode(proposal)!=="exercise")return undefined;
+  if(proposal.report.coverageId===evidenceId)
+    return "bsc97-evidence-test:"+evidenceId+":"+evidenceReviewBlock+":"+proposal.packet.incidentHash;
   return proposal.report.coverageId===alertId
     ?"bsc97-single-operator-0.01:"+alertId+":"+proposal.exerciseBlock+":"+proposal.packet.incidentHash
     :exerciseAck;
