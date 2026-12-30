@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { assessClaims } from "./claim-screening.mjs";
 import { formatUnits } from "ethers";
 import { guardian, moves, recommendation, statuses, paymentFor, withPayment, mergePayments } from "./admin-policy.mjs";
 import { Findings, PaymentRecord } from "./ReviewCentre.jsx";
@@ -69,24 +70,63 @@ export default function AdminDashboard({wallet,connect,connecting,getProvider,en
 
 function Badge({value}) {return <span className={"ad-badge ad-"+value}>{statuses[value]}</span>}
 
+const reasons={
+  purchase:["Same purchase transaction","Check whether one purchase produced multiple valid receipts."],
+  file:["Identical file on another claim","Compare the original files and follow-up attachments. A shared screenshot may document a wider incident."],
+  transaction:["Transaction cited on another claim","Check the linked testnet transaction against each recipient and purchase."],
+  incident:["Matching incident details","The same wallet reported the same incident time, category and loss. Verify each loss separately."],
+  burst:["Three or more claims in 24 hours","This recipient submitted several reports in one day. Check for a shared incident or test run."]
+};
+
+function RiskPanel({risk,openCase,stale,total}){
+  const [expanded,setExpanded]=useState(false);
+  if(!risk || stale)return <div className="ad-risk ad-warn" role="status">Checks unavailable or out of date. Refresh the review queue before relying on the score.</div>;
+  return <section className="ad-risk" aria-label="Fraud checks">
+    <div className="ad-row">
+      <h3><Icon name="shield"/> Fraud checks</h3>
+      <strong className={"ad-priority ad-priority-"+risk.level}>{risk.level} · {risk.score}/100</strong>
+    </div>
+    <small>Checked against {Math.max(0,total-1)} other signed {total===2?"report":"reports"} · Guardian only</small>
+    {risk.flags.length===0 ? <p>No matching patterns in this queue. Verify the loss separately.</p> :
+      risk.flags.map(({kind,points,related})=><div key={kind} className="ad-match">
+        <div className="ad-row"><b>{reasons[kind][0]}</b><strong>+{points}</strong></div>
+        <p>{reasons[kind][1]}</p>
+        <div className="ad-related">{related.map(id=><button key={id} type="button" onClick={()=>openCase(id)}>Open SF97-{id.slice(2,18).toUpperCase()} →</button>)}</div>
+      </div>)}
+    <small>Use this score to prioritize review. Only the existing review and settlement rules can block a payout.</small>
+    <button className="ad-explain" type="button" aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}>{expanded?"Hide scoring rules":"How scoring works"} {expanded?"−":"+"}</button>
+    {expanded&&<div className="ad-rules">
+      <p>Each rule counts once, up to 100 points. Routine is 0, Review is 1–59 and High starts at 60. A high score alone cannot establish fraud.</p>
+      <p>Same purchase +70 · Identical file +45 · Shared testnet transaction +30 · Matching incident +25 · Wallet burst +20.</p>
+      <p>Includes paid and closed reports. Checks compare exact file contents, BscScan testnet transaction links and signed report details. Edited files can go undetected. Up to three related cases appear per rule.</p>
+    </div>}
+  </section>;
+}
+
 export function ReviewBoard({api,exit,expires}) {
   const tracker=useTracker();
   const [rows,setRows]=useState(null),[filter,setFilter]=useState("all"),[query,setQuery]=useState("");
   const [focus,setFocus]=useState(null),[busy,setBusy]=useState(false),[problem,setProblem]=useState("");
   const [time,setTime]=useState(0), [limit,setLimit]=useState(12);
+  const [riskFilter,setRiskFilter]=useState("all");
+  const scores=useMemo(()=>assessClaims(rows||[]),[rows]);
+  const incomplete=!!problem||!!rows&&rows.length!==scores.size;
   const current=useRef(0);
   async function refresh(background=false) {
     const sequence=++current.current;
     setBusy(true);setProblem("");
     try {
-      let offset=0;
+      let offset=0,total=null;
       const items=new Map();
       do {
         const page=await api({action:"queue",offset});
         if(sequence!==current.current) return;
+        if(total===null)total=page.total;
+        if(page.total!==total || (page.next!=null&&page.next<=offset))throw Error("Reports changed during loading. Refresh the queue.");
         for(const row of page.rows) items.set(row.coverageId,row);
         offset=page.next;
       } while(offset!=null);
+      if(items.size!==total)throw Error("Some reports are missing. Refresh the queue.");
       const list=[...items.values()].sort((a,b)=>b.receivedAt.localeCompare(a.receivedAt));
       setRows(old=>mergePayments(list,old));
       if(background!==true)setTime(Date.now());
@@ -116,13 +156,23 @@ export function ReviewBoard({api,exit,expires}) {
     });
     if(next.some((r,i)=>r!==rows[i]))setRows(old=>mergePayments(old,next));
   },[chain,rows,offline]);
+  const flagged=r=>scores.get(r.coverageId)?.score>0;
+  const active=r=>!["closed","paid"].includes(r.status);
+  const priority=r=>active(r)?scores.get(r.coverageId)?.score||0:0;
   const filtered=(rows||[]).filter(r=>(filter==="all"||r.status===filter) &&
+    (incomplete||riskFilter==="all"||(riskFilter==="flagged"?flagged(r):scores.get(r.coverageId)?.level===riskFilter)) &&
     [r.reference,r.recipient,r.category,r.purchaseHash,r.coverageId,r.payout?.hash].some(v=>v?.toLowerCase().includes(query.trim().toLowerCase())));
+  if(!incomplete)filtered.sort((a,b)=>priority(b)-priority(a));
   const count=stage=>rows?rows.filter(r=>stage==="all"||stage===r.status).length:"–";
   const selected=filtered.find(r=>r.coverageId===focus) || filtered[0];
   const update=summary=>{
-    setRows(old=>old.map(r=>r.coverageId===summary.coverageId?withPayment(summary,r.payout):r));
-    setFilter("all");setFocus(summary.coverageId);
+    setRows(old=>old.map(r=>r.coverageId===summary.coverageId?withPayment({...summary,screen:r.screen},r.payout):r));
+    setFilter("all");setRiskFilter("all");setFocus(summary.coverageId);
+  };
+  const openCase=id=>{
+    setFilter("all");setRiskFilter("all");setQuery("");setFocus(id);
+    setLimit(rows.length);
+    requestAnimationFrame(()=>document.querySelector(".ad-detail, .ad-board > .ad-empty")?.scrollIntoView({block:"start"}));
   };
   const paid=(chain?.rows||[]).filter(r=>r.payout);
   return <section className="sf-review">
@@ -132,7 +182,7 @@ export function ReviewBoard({api,exit,expires}) {
     </div>
     <div className="ad-stats">
       {[["all","All reports","list"],["received","New reports","clock"],["review","In review","search"],["ready","Ready for monitors","shield"],["paid","Paid","check"]].map(([s,label,icon])=>
-        <button key={s} aria-pressed={filter===s} onClick={()=>{setFilter(s);setQuery("");setLimit(12);}}>
+        <button key={s} aria-pressed={filter===s} onClick={()=>{setFilter(s);setRiskFilter("all");setQuery("");setLimit(12);}}>
           <span><Icon name={icon}/>{label}</span><strong>{count(s)}</strong>
         </button>)}
     </div>
@@ -150,24 +200,33 @@ export function ReviewBoard({api,exit,expires}) {
         <div className="ad-tools"><label><Icon name="search" size={16}/><input type="search" aria-label="Search reports" placeholder="Reference, wallet or transaction" value={query} onChange={e=>{setQuery(e.target.value);setLimit(12);}}/></label>
         <select aria-label="Filter by review status" value={filter} onChange={e=>{setFilter(e.target.value);setLimit(12);}}>
           <option value="all">All statuses</option>{stages.map(s=><option key={s} value={s}>{statuses[s]} ({count(s)})</option>)}
+        </select>
+        <select aria-label="Filter by risk" value={incomplete?"all":riskFilter} disabled={!rows||incomplete} onChange={e=>{setRiskFilter(e.target.value);setLimit(12);}}>
+          <option value="all">All risk levels</option>
+          <option value="flagged">Flagged reports</option>
+          {["High","Review","Routine"].map(level=><option key={level} value={level}>{level} priority</option>)}
         </select></div>
+        {rows && (incomplete ? <small className="ad-warn">Risk checks incomplete · Refresh queue</small> :
+          <small className="ad-screen-summary"><Icon name="shield" size={15}/> {rows.filter(r=>active(r)&&flagged(r)).length} open reports flagged · Highest scores first</small>)}
         {time>0 && <small>{filtered.length} of {rows.length} · Updated {new Date(time).toLocaleTimeString()}</small>}
         <div className="ad-cases">
         {filtered.slice(0,limit).map(r=><button key={r.coverageId} aria-pressed={selected?.coverageId===r.coverageId} onClick={()=>setFocus(r.coverageId)}>
           <div className="ad-row"><code>{r.reference}</code><Badge value={r.status}/></div>
+          {!incomplete&&flagged(r)&&<span className={"ad-priority ad-priority-"+scores.get(r.coverageId).level}>{scores.get(r.coverageId).level} · {scores.get(r.coverageId).score}/100</span>}
           <b>{r.category}</b><small>{r.payout?formatUnits(r.payout.amount,6)+" TestUSDT paid · "+date(r.payout.time*1000):r.loss+" TestUSDC · "+date(r.receivedAt)}</small>
         </button>)}
         {filtered.length>limit && <button onClick={()=>setLimit(n=>n+12)}>Show more reports</button>}</div>
         {!filtered.length && rows && <p>{rows.length?"No reports match these filters.":"No signed reports received."}</p>}
       </aside>
       {selected ? <CasePanel key={selected.coverageId} item={selected} api={api} update={update} remember={remember} busy={busy} synced={time}
+        risk={scores.get(selected.coverageId)} openCase={openCase} stale={incomplete} total={rows.length}
         receipt={chain?.rows.find(r=>r.id===selected.coverageId)} offline={offline} paused={chain?.paused}/> :
         <div className="ad-panel ad-empty"><Icon name="list" size={32}/><h2>{!rows?problem?"Could not load reports":"Loading reports…":rows.length?"No matching reports":"Your queue is clear"}</h2>
         <p>{!rows?"Refresh the queue to try again.":rows.length?"Try a different search or review status.":"Signed reports will appear here when you refresh. A protected purchase alone does not create a report."}</p></div>}
     </div>
   </section>;
 }
-function CasePanel({item,api,update,remember,busy,synced,receipt,offline,paused}) {
+function CasePanel({item,api,update,remember,busy,synced,receipt,offline,paused,risk,openCase,stale,total}) {
   const [detail,setDetail]=useState(null),[problem,setProblem]=useState(""),[notice,setNotice]=useState("");
   const [note,setNote]=useState(""),[amount,setAmount]=useState(""),[to,setTo]=useState("");
   const [saving,setSaving]=useState(false),[reload,setReload]=useState(0);
@@ -217,6 +276,10 @@ function CasePanel({item,api,update,remember,busy,synced,receipt,offline,paused}
       <div><small>On-chain payment</small><b>{paid?formatUnits(paid.amount,6)+" TestUSDT":!matches||offline?"Unavailable":expired?"Window closed":"Unpaid"}</b></div>
     </div>
     {paid&&<PaymentRecord paid={paid} purchaseHash={report.purchaseHash} exercise={paid.exercise||!!(matches&&exerciseReceipt(receipt))}/>}
+    <RiskPanel risk={risk} openCase={id=>{
+      if((note||amount||brief||to!==from)&&!window.confirm("Discard this unsaved review and open the related report?"))return;
+      openCase(id);
+    }} stale={stale||summary.revision!==item.revision} total={total}/>
     <h3>Incident report</h3><p className="ad-note" dir="auto">{report.description}</p>
     <EvidenceDownloads files={detail.attachments} api={api} coverageId={report.coverageId} guardian/>
     {!paid&&<Findings audit={audit} block={audit?.block}/>}
