@@ -6,7 +6,8 @@
     "@netlify/blobs": "10.7.13",
     "ethers": "6.17.0",
     "react": "^18.2.0",
-    "react-dom": "^18.2.0"
+    "react-dom": "^18.2.0",
+    "sharp": "0.35.6"
   },
   "devDependencies": {
     "@vitejs/plugin-react": "^4.2.0",
@@ -14,7 +15,7 @@
   },
   "scripts": {
     "dev": "vite",
-    "test": "node --test src/claim-index.test.mjs",
+    "test": "node --test src/claim-index.test.mjs src/screenshot-match.test.mjs",
     "build": "vite build",
     "preview": "vite preview"
   }

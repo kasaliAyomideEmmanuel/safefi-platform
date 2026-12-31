@@ -24,7 +24,7 @@ function cluster(list){
   return result;
 }
 
-export function assessClaims(rows){
+export function assessClaims(rows,visual=new Map()){
   const byId=new Map(rows.map(r=>[r.coverageId,r]));
   const files=new Map(),purchases=new Map(),links=new Map(),incidents=new Map(),wallets=new Map();
   const results=new Map(),bursts=new Map();
@@ -54,6 +54,11 @@ export function assessClaims(rows){
     };
     flag("purchase",70,[purchases.get(s.purchase)]);
     flag("file",45,s.files.map(f=>files.get(f)));
+    // Exact and visual reuse together carry at most 45 points. Show both
+    // reasons when different attachments trigger them, without stacking.
+    const pairs=visual.get(id)?.filter(p=>p.id!==id&&byId.has(p.id)).slice(0,3);
+    if(pairs?.length)flags.push({kind:"visual",points:flags.some(f=>f.kind==="file")?0:30,
+      related:pairs.map(p=>p.id),pairs});
     flag("transaction",30,s.transactions.filter(t=>t!==s.purchase).flatMap(t=>[purchases.get(t),links.get(t)]));
     flag("incident",25,[incidents.get(s.incident)]);
     flag("burst",20,[bursts.get(id)]);

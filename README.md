@@ -127,6 +127,16 @@ safefi-platform/
 
 Smart-contract source files, deployment scripts, manifests, verification input, detailed test reports, and partner integration documentation are maintained in the separate `outputs/safefi-local` project.
 
+## Screenshot review
+
+Sign in as the guardian and open Claim reviews. Select **Similar screenshots** in the risk filter to see possible reuse. The file numbers in a match correspond to Private evidence on each report. Use the related report link to compare amounts, wallet addresses, dates and transaction references. If the queue shows a partial check, inspect the originals and refresh. A similar layout or a shared incident can explain a match.
+
+The guardian session compares original and follow-up PNG, JPEG and WebP attachments from distinct signed reports, including closed cases. The server rechecks stored file contents and compares image details at different scales and offsets. It returns only matched and skipped positions. No visual signatures are saved or sent to outside image services. Exact duplicates retain 45 points. A possible visual match adds 30 points only when the report has no exact file match. These are review priorities. The check cannot reject a claim, recommend an amount, sign a transaction or change settlement.
+
+This is a small pilot. Comparisons grow quadratically with the image count and run in batches of up to eight. Crops with little overlap, rotations, heavy edits and similar templates can produce errors. Animated, unreadable, low-detail and out-of-range images can be skipped. The decoder accepts up to 16 megapixels, a maximum side of 8,192 pixels and a minimum side of 96 pixels. No OCR or PDF comparison is performed.
+
+Use Node 22 with optional npm dependencies enabled for Sharp. Run `npm ci`, `npm test` and `npm run build`. Deploy the claim-admin function and UI together. Smoke-test the published build with two signed test reports and known cropped copies before relying on visual results.
+
 ## Security and production boundary
 
 The current system is suitable for testnet demonstration and partner conversations. Before real funds or mainnet deployment, the project still needs:

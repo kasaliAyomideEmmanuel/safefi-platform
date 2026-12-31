@@ -1,4 +1,5 @@
 import { createHash, createHmac, randomBytes } from "node:crypto";
+import { imagePositions, compareEvidence } from "./visual-review.mjs";
 import { maxEnvelope, EvidenceError, manifest } from "./evidence.mjs";
 import { validateBundle, commitBundle, evidenceList, readEvidence } from "./evidence-store.mjs";
 import { emailSettings, stopEmail } from "./claim-email.mjs";
@@ -129,6 +130,7 @@ function screeningTags(record,scope) {
   return {...summary,screen:{
     purchase:tag("tx",report.purchaseHash),
     files:[...new Set(evidenceList(record).map(f=>tag("file",f.hash)))],
+    images:imagePositions(record),
     transactions:[...transactions],
     incident:tag("incident",JSON.stringify([report.recipient.toLowerCase(),report.category,report.incidentTime,report.loss]))
   }};
@@ -386,6 +388,10 @@ export async function handleAdmin(request,options) {
     if(portal) return await applicantView(env,session.project);
     if(["partnerQueue","partnerDetail","partnerDecision"].includes(body?.action)) return await partnerAdmin(body,env);
     if(body?.action==="queue") return await queue(env,body,session.key);
+    if(body?.action==="compareImages"){
+      const result=await compareEvidence(body,env,id=>readCase(reportKey(id),env,true));
+      return result?reply(200,result):fail(409,"Image list changed. Refresh the review queue.");
+    }
     if(["detail","review","guardianFile"].includes(body?.action)) return await review(body,env);
     return fail(400,"Unknown operation.");
   } catch(error) {

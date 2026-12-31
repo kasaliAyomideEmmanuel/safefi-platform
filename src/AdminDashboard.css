@@ -47,6 +47,9 @@
 .ad-match .ad-row{flex-wrap:nowrap;align-items:baseline}.ad-match strong{color:#ffcf88;font-variant-numeric:tabular-nums;flex-shrink:0}
 .ad-risk p{font-size:13px;line-height:1.55}.ad-match p{margin:4px 0 9px}
 .ad-related{display:flex;flex-wrap:wrap;gap:7px;margin-bottom:4px}
+.ad-related button:has(span){display:grid;gap:3px;text-align:left;padding:10px 12px;white-space:normal;overflow-wrap:anywhere;min-width:0}
+.ad-related button span{font:600 13px/1.4 system-ui,sans-serif;color:#ebf4ff}
+.ad-inbox small[role=status]{display:block;margin:8px 0;line-height:1.5}
 .ad-related button{color:#92e5e9;border-color:#26505f;font:12px/1.4 'DM Mono',monospace;background:#102639;min-height:36px}
 .sf-review .ad-explain{background:none;border:0;justify-self:start;padding:6px 0;color:var(--teal);font-size:13px}
 .ad-rules{display:grid;gap:7px;padding-top:10px;border-top:1px solid var(--edge)}
