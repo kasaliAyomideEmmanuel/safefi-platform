@@ -1583,6 +1583,72 @@ test("maximum size uploads round trip and a failed file write cannot acknowledge
 });
 
 import { assessClaims } from "./claim-screening.mjs";
+import { imageQueue, scanImages } from "./visual-scan.mjs";
+import sharp from "sharp";
+
+test("only the guardian can link transformed screenshots across signed reports and follow-ups",async()=>{
+  const {env,submit,change,send,ask}=await evidenceCase();
+  const marks=Array.from({length:52},(_,i)=>'<rect x="'+(i*41%310)+'" y="'+(i*73%620)+'" width="'+(11+i%38)+'" height="'+(6+i%15)+'" fill="#157892"/>').join("");
+  const png=await sharp(Buffer.from('<svg width="360" height="650" xmlns="http://www.w3.org/2000/svg"><rect width="360" height="650" fill="white"/>'+marks+'</svg>')).png().toBuffer();
+  const original=exampleFile("record.png",png);
+  const edited=exampleFile("cropped.jpg",await sharp(png).extract({left:33,top:91,width:310,height:535}).resize(260).jpeg().toBuffer());
+  assert.equal((await submit({...await signed({...details,files:[proofCSV.meta]}),uploads:[proofCSV.content]})).status,201);
+  const self=await signIntoCases(send,"claimant",recipient);
+  assert.equal((await change(0,"review")).status,200);
+  assert.equal((await change(1,"evidence")).status,200);
+  assert.equal((await self("caseReply",{...caseId,revision:2,note:"An original screenshot from the pilot.",...attachmentBody(original)})).status,200);
+  const stranger=Wallet.createRandom();
+  const row={...openRow,id:"0x"+screenTag(500),recipient:stranger.address,purchase:{...openRow.purchase,hash:"0x"+screenTag(501)}};
+  env.lookup=async()=>({row,rows:[row,openRow],time:at,block:checkpoint.block,paused:false});
+  const next=await signed({...details,recipient:row.recipient,coverageId:row.id,purchaseHash:row.purchase.hash,
+    evidence:"",files:[edited.meta]},stranger);
+  assert.equal((await submit({...next,uploads:[edited.content]})).status,201);
+  const q=await (await ask("queue")).json(),items=imageQueue(q.rows);
+  assert.equal(items.length,2);
+  const params={items,split:0};
+  assert.equal((await send("compareImages",params)).status,401);
+  assert.equal((await self("compareImages",params)).status,401);
+  assert.equal((await ask("compareImages",{items:[...items,items[0]],split:0})).status,409);
+  assert.equal((await ask("compareImages",{items:items.map(([id,i,r])=>[id,i,r+1]),split:0})).status,409);
+  const result=await ask("compareImages",params);
+  assert.match(result.headers.get("cache-control"),/no-store/);
+  const data=await result.json();
+  assert.deepEqual(data,{skipped:[],matches:[[0,1]]});
+  for(const file of [original,edited])for(const value of [file.meta.name,file.meta.hash,file.content])
+    assert.ok(!JSON.stringify([data,q]).includes(value));
+  const scan=await scanImages(items,async()=>data,new AbortController().signal);
+  const scores=assessClaims(q.rows,scan.pairs);
+  assert.deepEqual(scan.pairs.get(openRow.id),[{id:row.id,own:2,theirs:1}]);
+  for(const c of q.rows){
+    const risk=scores.get(c.coverageId);
+    assert.equal(risk.score,30);assert.equal(risk.level,"Review");
+    assert.deepEqual(risk.flags.map(f=>f.kind),["visual"]);
+  }
+  env.evidence.get=async()=>{throw Error("hidden storage failure");};
+  assert.deepEqual(await (await ask("compareImages",params)).json(),{matches:[],skipped:[0,1]});
+});
+
+test("visual scans compare across batches, skip same-case files and never double count exact evidence",async()=>{
+  const rows=Array.from({length:11},(_,i)=>screened(i+1,i*48,{images:[0],files:[screenTag(i%10+50)]}));
+  const items=imageQueue(rows),seen=new Set(),signal=new AbortController().signal;
+  const scan=await scanImages(items,async({items:batch,split})=>{
+    assert.ok(batch.length<=8);
+    const matches=[];
+    for(let i=0;i<(split||batch.length);i++)for(let j=split||i+1;j<batch.length;j++){
+      const key=[batch[i][0],batch[j][0]].join(",");
+      assert.ok(!seen.has(key));seen.add(key);
+      if(batch[i]===items[0]&&batch[j]===items[10])matches.push([i,j]);
+    }
+    return {matches,skipped:[]};
+  },signal);
+  assert.equal(seen.size,55);
+  const result=assessClaims(rows,scan.pairs).get(rows[0].coverageId);
+  assert.equal(result.score,45);
+  assert.deepEqual(result.flags.map(f=>f.kind),["file","visual"]);
+  const same=await scanImages([items[0],[items[0][0],1,0]],()=>assert.fail(),signal);
+  assert.equal(same.pairs.size,0);
+  await assert.rejects(scanImages(items,async()=>({matches:[[0,999]],skipped:[]}),signal));
+});
 
 const screenTag=n=>n.toString(16).padStart(64,"0");
 function screened(n,hours=0,fields={}){

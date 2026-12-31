@@ -105,7 +105,7 @@ export function EvidenceDownloads({files,api,coverageId,guardian=false}){
   }
   return <section className="ev-box" aria-label="Submitted evidence">
     <div className="ev-head"><strong>Private evidence</strong><small>{files.length} {files.length===1?"file":"files"}</small></div>
-    <ul>{files.map(file=><FileRow key={file.hash} file={file} info={file.source?"Follow-up · "+new Date(file.at).toLocaleDateString():"Original claim"}>
+    <ul>{files.map((file,i)=><FileRow key={file.hash} file={file} info={(guardian?"File "+(i+1)+" · ":"")+(file.source?"Follow-up · "+new Date(file.at).toLocaleDateString():"Original claim")}>
       <button className="ev-action" type="button" disabled={!!loading} onClick={()=>download(file)} aria-label={"Download "+file.name}>
         {loading===file.hash?"Checking…":"Download"}
       </button>
