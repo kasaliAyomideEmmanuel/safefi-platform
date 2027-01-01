@@ -54,6 +54,20 @@ export function assessClaims(rows,visual=new Map()){
     };
     flag("purchase",70,[purchases.get(s.purchase)]);
     flag("file",45,s.files.map(f=>files.get(f)));
+    const duplicate=flags.find(f=>f.kind==="file");
+    if(duplicate){
+      // A shared PDF or CSV still raises a flag, but only matching image
+      // attachments may open in the screenshot viewer.
+      duplicate.pairs=duplicate.related.flatMap(other=>{
+        const target=byId.get(other).screen;
+        const pairs=[];
+        for(const i of s.images||[]){
+          const j=target.images?.find(n=>s.files[i]&&s.files[i]===target.files[n]);
+          if(j!==undefined)pairs.push({id:other,own:i+1,theirs:j+1});
+        }
+        return pairs;
+      });
+    }
     // Exact and visual reuse together carry at most 45 points. Show both
     // reasons when different attachments trigger them, without stacking.
     const pairs=visual.get(id)?.filter(p=>p.id!==id&&byId.has(p.id)).slice(0,3);

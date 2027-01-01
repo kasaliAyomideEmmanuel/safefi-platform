@@ -1619,6 +1619,30 @@ test("only the guardian can link transformed screenshots across signed reports a
   const scan=await scanImages(items,async()=>data,new AbortController().signal);
   const scores=assessClaims(q.rows,scan.pairs);
   assert.deepEqual(scan.pairs.get(openRow.id),[{id:row.id,own:2,theirs:1}]);
+  const preview={items:[...items].reverse()};
+  assert.equal((await send("previewPair",preview)).status,401);
+  assert.equal((await self("previewPair",preview)).status,401);
+  assert.equal((await ask("previewPair",{items:[items[0]]})).status,409);
+  assert.equal((await ask("previewPair",{items:[items[0],items[0]]})).status,409);
+  assert.equal((await ask("previewPair",{items:items.map(([id,i,r])=>[id,i,r+1])})).status,409);
+  assert.equal((await ask("previewPair",{items:items.map(([id,,r])=>[id,0,r])})).status,409);
+  const response=await ask("previewPair",preview);
+  assert.equal(response.status,200);
+  assert.match(response.headers.get("cache-control"),/private, no-store/);
+  assert.equal(response.headers.get("netlify-cdn-cache-control"),"no-store");
+  const {previews}=await response.json();
+  assert.equal(previews.length,2);
+  for(const [i,image] of previews.entries()){
+    const [id,index]=preview.items[i];
+    const file=id===openRow.id?original:edited;
+    assert.equal(image.id,id);assert.equal(image.index,index);
+    assert.equal(image.followUp,id===openRow.id);assert.equal(image.name,file.meta.name);
+    assert.deepEqual(Object.keys(image).sort(),["followUp","id","image","index","name"]);
+    assert.notEqual(image.image,file.content);
+    const meta=await sharp(Buffer.from(image.image,"base64")).metadata();
+    assert.equal(meta.format,"webp");assert.equal(meta.exif,undefined);
+    assert.equal(meta.width,id===openRow.id?360:260);
+  }
   for(const c of q.rows){
     const risk=scores.get(c.coverageId);
     assert.equal(risk.score,30);assert.equal(risk.level,"Review");
@@ -1626,6 +1650,43 @@ test("only the guardian can link transformed screenshots across signed reports a
   }
   env.evidence.get=async()=>{throw Error("hidden storage failure");};
   assert.deepEqual(await (await ask("compareImages",params)).json(),{matches:[],skipped:[0,1]});
+  const missing=await ask("previewPair",preview);
+  assert.equal(missing.status,503);
+  assert.doesNotMatch(await missing.text(),/hidden storage|base64|record.png|cropped.jpg/);
+  env.now+=sessionTTL;
+  assert.equal((await ask("previewPair",preview)).status,401);
+});
+
+test("only matched image pairs render and identical screenshots retain their file numbers and score",async()=>{
+  const {env,submit,ask}=await evidenceCase();
+  const png=await sharp({create:{width:500,height:350,channels:3,background:"#5192af"}}).png().toBuffer();
+  const common=exampleFile("first.png",png),renamed=exampleFile("second.png",png);
+  const other=exampleFile("other.png",await sharp({create:{width:510,height:400,channels:3,background:"#ffffff"}}).png().toBuffer());
+  const left=attachmentBody(proofPDF,common,other);
+  assert.equal((await submit({...await signed({...details,files:left.files}),uploads:left.uploads})).status,201);
+  const signer=Wallet.createRandom();
+  const row={...openRow,id:"0x"+screenTag(502),recipient:signer.address,purchase:{...openRow.purchase,hash:"0x"+screenTag(503)}};
+  env.lookup=async()=>({row,rows:[row,openRow],time:at,block:checkpoint.block,paused:false});
+  const right=attachmentBody(renamed);
+  const next=await signed({...details,recipient:row.recipient,coverageId:row.id,purchaseHash:row.purchase.hash,
+    evidence:"",files:right.files},signer);
+  assert.equal((await submit({...next,uploads:right.uploads})).status,201);
+  const {rows}=await (await ask("queue")).json();
+  const risk=assessClaims(rows).get(openRow.id);
+  assert.equal(risk.score,45);
+  assert.deepEqual(risk.flags[0].pairs,[{id:row.id,own:2,theirs:1}]);
+  const read=(a,b)=>ask("previewPair",{items:[a,b]});
+  const a=[openRow.id,1,0],b=[row.id,0,0],c=[openRow.id,2,0];
+  assert.equal((await read(a,c)).status,409);
+  assert.equal((await read(c,b)).status,409);
+  assert.equal((await read([openRow.id,0,0],b)).status,409);
+  const {previews}=await (await read(a,b)).json();
+  assert.deepEqual(previews.map(f=>f.name),["first.png","second.png"]);
+  assert.equal(previews[0].image,previews[1].image);
+  const stored=env.evidence.get.bind(env.evidence);
+  env.evidence.get=async(...args)=>(await stored(...args)).map(()=>other.content);
+  assert.equal((await read(a,b)).status,400);
+  assert.equal(env.reviews.data.size,0);
 });
 
 test("visual scans compare across batches, skip same-case files and never double count exact evidence",async()=>{

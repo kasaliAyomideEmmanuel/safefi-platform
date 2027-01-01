@@ -10,6 +10,7 @@ import { useTracker } from "./ClaimTracker.jsx";
 import { pilot } from "./claim-index.mjs";
 import "./AdminDashboard.css";
 import { EvidenceDownloads } from "./ClaimEvidence.jsx";
+import ScreenshotComparison from "./ScreenshotComparison.jsx";
 import { useDashboardSession } from "./useDashboardSession.js";
 import PartnerBoard from "./PartnerBoard.jsx";
 
@@ -80,9 +81,15 @@ const reasons={
   burst:["Three or more claims in 24 hours","This recipient submitted several reports in one day. Check for a shared incident or test run."]
 };
 
-function RiskPanel({risk,openCase,stale,total,imageNote}){
+function RiskPanel({risk,openCase,stale,rows,item,api,imageNote}){
   const [expanded,setExpanded]=useState(false);
+  const [selection,setSelection]=useState(null);
   if(!risk || stale)return <div className="ad-risk ad-warn" role="status">Checks unavailable or out of date. Refresh the review queue before relying on the score.</div>;
+  const total=rows.length;
+  const other=selection&&rows.find(r=>r.coverageId===selection.pair.id);
+  const valid=other&&item.revision===selection.revision&&other.revision===selection.otherRevision&&
+    risk.flags.some(f=>f.kind===selection.kind&&f.pairs?.some(p=>p.id===other.coverageId&&
+      p.own===selection.pair.own&&p.theirs===selection.pair.theirs));
   return <section className="ad-risk" aria-label="Fraud checks">
     <div className="ad-row">
       <h3><Icon name="shield"/> Fraud checks</h3>
@@ -94,10 +101,22 @@ function RiskPanel({risk,openCase,stale,total,imageNote}){
       risk.flags.map(({kind,points,related,pairs})=><div key={kind} className="ad-match">
         <div className="ad-row"><b>{reasons[kind][0]}</b><strong>{points?"+"+points:"Included"}</strong></div>
         <p>{reasons[kind][1]}</p>
-        <div className="ad-related">{related.map((id,i)=><button key={id} type="button" onClick={()=>openCase(id)}>
-          {pairs&&<span>File {pairs[i].own} here · File {pairs[i].theirs} there</span>}
-          Open SF97-{id.slice(2,18).toUpperCase()} →
-        </button>)}</div>
+        <div className="ad-related">{related.map(id=>{
+          const match=rows.find(r=>r.coverageId===id);
+          const links=pairs?.filter(p=>p.id===id)||[];
+          return <div className="ad-links" key={id}>
+            <button type="button" onClick={()=>openCase(id)}>
+              {links.length===1&&<span>File {links[0].own} here · File {links[0].theirs} there</span>}
+              Open SF97-{id.slice(2,18).toUpperCase()} →
+            </button>
+            {match&&links.map(pair=><button className="ad-compare" key={pair.own+"-"+pair.theirs} type="button"
+              aria-haspopup="dialog" aria-label={"Compare screenshots with "+match.reference+", files "+pair.own+" and "+pair.theirs}
+              onClick={()=>setSelection({kind,pair,revision:item.revision,otherRevision:match.revision})}>
+              <svg aria-hidden="true" width="18" height="18" fill="none" viewBox="0 0 20 20" stroke="currentColor" strokeWidth="1.6"><rect x="1.5" y="3" width="7" height="14" rx="1.5"/><rect x="11.5" y="3" width="7" height="14" rx="1.5"/></svg>
+              Compare screenshots{links.length>1&&(" · "+pair.own+" / "+pair.theirs)}
+            </button>)}
+          </div>;
+        })}</div>
       </div>)}
     <small>Use this score to prioritize review. Only the existing review and settlement rules can block a payout.</small>
     <button className="ad-explain" type="button" aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}>{expanded?"Hide scoring rules":"How scoring works"} {expanded?"−":"+"}</button>
@@ -107,6 +126,8 @@ function RiskPanel({risk,openCase,stale,total,imageNote}){
       <p>A similar screenshot adds 30 points. If an identical file already adds 45, visual matches add no further points.</p>
       <p>Includes paid and closed reports and follow-up files. Visual checks compare PNG, JPEG and WebP images. Large edits, tight crops or sparse images may be missed. Up to three related cases appear per rule.</p>
     </div>}
+    {valid&&<ScreenshotComparison api={api} current={item} related={other} pair={selection.pair}
+      exact={selection.kind==="file"} onClose={()=>setSelection(null)}/>}
   </section>;
 }
 
@@ -260,14 +281,14 @@ export function ReviewBoard({api,exit,expires}) {
         {!filtered.length && rows && <p>{rows.length?"No reports match these filters.":"No signed reports received."}</p>}
       </aside>
       {selected ? <CasePanel key={selected.coverageId} item={selected} api={api} update={update} remember={remember} busy={busy} synced={time}
-        risk={scores.get(selected.coverageId)} imageNote={images.note} openCase={openCase} stale={incomplete} total={rows.length}
+        risk={scores.get(selected.coverageId)} imageNote={images.note} openCase={openCase} stale={incomplete} rows={rows}
         receipt={chain?.rows.find(r=>r.id===selected.coverageId)} offline={offline} paused={chain?.paused}/> :
         <div className="ad-panel ad-empty"><Icon name="list" size={32}/><h2>{!rows?problem?"Could not load reports":"Loading reports…":rows.length?"No matching reports":"Your queue is clear"}</h2>
         <p>{!rows?"Refresh the queue to try again.":rows.length?"Try a different search or review status.":"Signed reports will appear here when you refresh. A protected purchase alone does not create a report."}</p></div>}
     </div>
   </section>;
 }
-function CasePanel({item,api,update,remember,busy,synced,receipt,offline,paused,risk,openCase,stale,total,imageNote}) {
+function CasePanel({item,api,update,remember,busy,synced,receipt,offline,paused,risk,openCase,stale,rows,imageNote}) {
   const [detail,setDetail]=useState(null),[problem,setProblem]=useState(""),[notice,setNotice]=useState("");
   const [note,setNote]=useState(""),[amount,setAmount]=useState(""),[to,setTo]=useState("");
   const [saving,setSaving]=useState(false),[reload,setReload]=useState(0);
@@ -320,7 +341,7 @@ function CasePanel({item,api,update,remember,busy,synced,receipt,offline,paused,
     <RiskPanel risk={risk} imageNote={imageNote} openCase={id=>{
       if((note||amount||brief||to!==from)&&!window.confirm("Discard this unsaved review and open the related report?"))return;
       openCase(id);
-    }} stale={stale||summary.revision!==item.revision} total={total}/>
+    }} stale={stale||summary.revision!==item.revision} rows={rows} item={item} api={api}/>
     <h3>Incident report</h3><p className="ad-note" dir="auto">{report.description}</p>
     <EvidenceDownloads files={detail.attachments} api={api} coverageId={report.coverageId} guardian/>
     {!paid&&<Findings audit={audit} block={audit?.block}/>}

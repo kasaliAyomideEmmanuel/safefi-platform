@@ -1,0 +1,60 @@
+.ad-links{display:flex;flex-wrap:wrap;align-items:stretch;gap:7px;max-width:100%}
+.ad-links .ad-compare{font-family:inherit;font-weight:600;font-size:13px;background:#13353c;color:#6bf3d7;border-color:#246867}
+html:has(.sc-dialog[open]){overflow:hidden}
+.sc-dialog{position:fixed;inset:0;margin:auto;color:inherit;padding:0;background:#0b1628;border:1px solid #36506c;border-radius:18px;width:min(1300px,96vw);height:94vh;height:94dvh;max-width:none;max-height:none;overflow:auto;overscroll-behavior:contain;box-shadow:0 20px 90px #0009}
+.sc-dialog[open]{display:flex;flex-direction:column}
+.sc-dialog::backdrop{background:rgba(1,7,17,.86)}
+.sc-header,.sc-tools,.sc-foot,.sc-info>div:first-child{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.sc-header{padding:17px 21px;border-bottom:1px solid #233a55;position:sticky;top:0;background:#0b1628;z-index:1}
+.sc-kicker{color:var(--teal);font-size:11px;letter-spacing:.1em;text-transform:uppercase;font-weight:700}
+.sf-review .sc-header h2{margin:4px 0 0;font-size:clamp(17px,2.5vw,23px)}
+.sc-header button{flex:none}
+.sc-header button span{font-size:21px;line-height:1}
+.sc-message{margin:auto;display:grid;gap:14px;text-align:center;padding:20px;justify-items:center}
+.sc-tools{justify-content:flex-start;flex-wrap:wrap;padding:12px 20px}
+.sc-tools button,.sc-header button{min-height:38px;color:#cfe3f5;font-size:13px;padding:8px 12px}
+.sc-tools button[aria-pressed=true],.sc-tools button[aria-expanded=true]{background:#10373e;color:#73edda;border-color:#287e7e}
+.sc-zoom{display:flex;gap:5px;align-items:center;margin-right:auto}
+.sc-zoom output{min-width:48px;text-align:center;font:14px 'DM Mono',monospace}
+.sc-zoom button[aria-label]{font-size:19px;line-height:1;width:39px}
+.sc-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:minmax(0,1fr);flex:1;gap:12px;min-height:300px;margin:0 20px}
+.sc-pair.sc-stack{grid-template-columns:minmax(0,1fr);grid-template-rows:repeat(2,minmax(0,1fr));min-height:640px}
+.sc-card{background:#111f34;display:flex;flex-direction:column;border-radius:13px;min-width:0;border:1px solid #2a435d;overflow:hidden}
+.sc-info{padding:12px 14px}
+.sc-info>div:first-child,.sc-foot{flex-wrap:wrap}
+.sc-info b{color:#69e8d3}
+.sc-card:nth-child(2) .sc-info b{color:#99bdff}
+.sc-info small{margin-top:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sc-info,.sc-foot{flex:none}
+.sc-info code,.sc-foot code{font-size:12px}
+.sc-meta{display:grid;gap:4px;margin-top:8px;border-top:1px solid var(--edge);padding-top:8px;font-size:12px;line-height:1.4;max-height:120px;overflow:auto;color:#ccdae8;user-select:text}
+.sc-meta code{font-size:11px}
+.sc-pane{flex:1;min-height:100px;overflow:auto;background:#050c17;scrollbar-width:thin;scrollbar-color:#537591 #0b1728}
+.sc-pane:focus-visible{outline:2px solid var(--teal);outline-offset:-2px}
+.sc-pane img{display:block;object-fit:contain;max-width:none;max-height:none;user-select:none;-webkit-user-drag:none}
+.sc-pan{cursor:grab;overscroll-behavior:contain}.sc-pan:active{cursor:grabbing}
+.sc-pair:has(.sc-meta){min-height:425px}.sc-stack:has(.sc-meta){min-height:850px}
+.sc-foot{padding:9px 14px;font-size:13px;color:#cbdbee}
+.sc-dialog .sc-hint{font-size:12px;text-align:center;padding:11px 18px;line-height:1.4}
+@media(max-width:740px){
+  .sc-dialog{width:100vw;height:100vh;height:100dvh;border:none;border-radius:0}
+  .sc-header{padding:12px}.sc-tools{padding:10px;gap:6px}
+  .sc-tools button,.sc-header button{padding:8px;font-size:12px;min-height:40px}
+  .sc-pair{margin:0 9px;gap:7px;min-height:330px}
+  .sc-info,.sc-foot{padding:9px}.sc-info>div:first-child,.sc-foot{gap:4px}
+  .sc-info code,.sc-foot code{font-size:11px}
+  .sc-info small{font-size:11px}.sc-info b,.sc-foot{font-size:12px}
+  .sc-dialog .sc-hint{padding:10px 14px max(10px,env(safe-area-inset-bottom))}
+}
+@media(max-width:420px){
+  .sc-kicker{font-size:10px;letter-spacing:.04em}
+  .sc-info code{font-size:10px}
+}
+@media(max-height:530px) and (min-width:541px){
+  .sc-dialog{height:100dvh;width:100vw;border-radius:0}
+  .sc-header,.sc-tools{padding:6px 10px}.sc-kicker,.sc-dialog .sc-hint,.sc-foot{display:none}
+  .sc-header h2{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  .sc-header{position:absolute;inset:0 0 auto auto;border:0}
+  .sc-tools{padding-right:95px}
+  .sc-info{padding:6px 10px}.sc-pair{margin:0 10px 8px;min-height:220px}
+}
