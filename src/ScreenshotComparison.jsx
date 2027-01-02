@@ -16,7 +16,7 @@ function moveTo(el,[x,y]){
   if(Math.abs(top-el.scrollTop)>0.6)el.scrollTop=top;
 }
 
-export default function ScreenshotComparison({api,current,related,pair,exact,onClose}){
+export default function ScreenshotComparison({api,current,related,pair,exact,onClose,onAssess}){
   const dialog=useRef(null),panes=useRef([]),drag=useRef(null);
   const [files,setFiles]=useState(null),[error,setError]=useState(""),[attempt,setAttempt]=useState(0);
   const [zoom,setZoom]=useState(0),[linked,setLinked]=useState(true);
@@ -124,7 +124,10 @@ export default function ScreenshotComparison({api,current,related,pair,exact,onC
           </section>;
         })}
       </div>
-      <p className="sc-hint">{zoom?"Drag, scroll or use arrow keys to inspect details.":"Zoom in to inspect amounts and addresses."} A match alone does not prove fraud.</p>
+      <div className="sc-actions">
+        <p className="sc-hint">{zoom?"Drag, scroll or use arrow keys to inspect details.":"Zoom in to inspect amounts and addresses."} A match alone does not prove fraud.</p>
+        <button type="button" onClick={onAssess}>Assess current file {pair.own} →</button>
+      </div>
     </>}
   </dialog>;
 }

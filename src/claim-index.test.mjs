@@ -1586,6 +1586,80 @@ import { assessClaims } from "./claim-screening.mjs";
 import { imageQueue, scanImages } from "./visual-scan.mjs";
 import sharp from "sharp";
 
+import {decisionTargets} from "./evidence-decisions.mjs";
+
+test("guardian decisions are private, versioned per report and independent of claim status",async()=>{
+  const {submit,body,env,ask,send,change}=await evidenceCase();
+  assert.equal((await submit(body)).status,201);
+  const self=await signIntoCases(send,"claimant",recipient);
+  const monitor=Wallet.createRandom();
+  env.monitors=[recipient.address,monitor.address,Wallet.createRandom().address];
+  const other=await signIntoCases(send,"monitor",monitor);
+  const detail=async()=> (await ask("detail",caseId)).json();
+  const before=await detail(), targets=decisionTargets(before);
+  assert.deepEqual(before.decisions,[]);
+  assert.equal(targets.length,4);
+  const reason="The reference and transfer amount match the receipt.";
+  const input={...caseId,revision:0,version:0,target:targets[0].id,verdict:"legitimate",reason};
+  const save=patch=>ask("decideEvidence",{...input,...patch});
+  for(const caller of [send,self,other])assert.equal((await caller("decideEvidence",input)).status,401);
+  for(const patch of [{reason:"  "},{reason:"Too short"},{reason:"x".repeat(801)},{reason:"private key: example"},
+    {reason:"0x"+"a".repeat(64)},{verdict:"__proto__"},{verdict:"approved"},{verdict:["duplicate"]},
+    {target:"link/150"},{target:targets[0].id+"x"}])assert.equal((await save(patch)).status,400);
+  assert.equal((await save({revision:3})).status,409);
+  assert.equal((await save({version:5})).status,409);
+  assert.equal(env.reviews.data.size,0);
+  const res=await save({actor:"fake",at:"yesterday",previous:"suspicious",sequence:49,to:"ready",decisions:[]});
+  assert.equal(res.status,200);assert.match(res.headers.get("cache-control"),/private, no-store/);
+  const {decisions:[one]}=await res.json();
+  assert.deepEqual(one,{target:input.target,reason,verdict:"legitimate",actor:env.admin,at:new Date(env.now*1000).toISOString(),previous:null,sequence:1,revision:0});
+  assert.equal((await save({version:1})).status,409);
+  const patch={version:1,verdict:"suspicious",reason:"The date differs from the incident time in the second report."};
+  assert.deepEqual((await Promise.all([save(patch),save(patch)])).map(r=>r.status).sort(),[200,409]);
+  assert.equal((await save({version:2,verdict:"duplicate",reason:"The visible amounts and transaction reference match the earlier screenshot."})).status,200);
+  assert.equal((await save({version:3,target:targets[3].id})).status,200);
+  const after=await detail();
+  assert.deepEqual(after.summary,before.summary);
+  assert.deepEqual(after.history,[]);
+  assert.deepEqual(after.decisions[0],one);
+  assert.deepEqual(after.decisions.map(e=>e.previous),[null,"legitimate","suspicious",null]);
+  assert.deepEqual(after.decisions.map(e=>e.sequence),[1,2,3,4]);
+  assert.equal((await change(0,"review")).status,200);
+  assert.equal((await change(1,"evidence")).status,200);
+  const reply=exampleFile("wallet.csv","id,amount\\n1,2");
+  assert.equal((await self("caseReply",{...caseId,revision:2,note:"Another record for the incident.",...attachmentBody(reply)})).status,200);
+  const next=await detail();
+  assert.equal(next.summary.revision,3);
+  assert.deepEqual(next.decisions,after.decisions);
+  const fifth=decisionTargets(next).find(t=>t.source===3);
+  assert.equal((await save({target:fifth.id,revision:3,version:4})).status,200);
+  assert.equal((await detail()).decisions.length,5);
+  const feed=await (await self("caseRead",caseId)).json();
+  assert.equal(feed.updates.length,4);
+  for(const data of [feed,await (await ask("queue")).json(),await (await self("caseQueue")).json()]){
+    assert.doesNotMatch(JSON.stringify(data),/decisions|The reference and transfer amount|suspicious|legitimate|duplicate/);
+  }
+  env.now+=sessionTTL;
+  assert.equal((await save({version:5,revision:3})).status,401);
+});
+
+test("an unverifiable file cannot be marked and concurrent state changes retain the saved audit trail",async()=>{
+  const {env,submit,body,ask,change}=await evidenceCase();
+  await submit(body);
+  const initial=await (await ask("detail",caseId)).json();
+  const target=decisionTargets(initial)[0].id;
+  const input={...caseId,revision:0,version:0,target,verdict:"suspicious",reason:"The amount is missing from the receipt."};
+  const get=env.evidence.get.bind(env.evidence);
+  env.evidence.get=async()=>null;
+  assert.equal((await ask("decideEvidence",input)).status,409);
+  assert.equal(env.reviews.data.size,0);
+  env.evidence.get=async(...args)=>{await change(0,"review");return get(...args);};
+  assert.equal((await ask("decideEvidence",input)).status,409);
+  const updated=await (await ask("detail",caseId)).json();
+  assert.equal(updated.summary.status,"review");
+  assert.deepEqual(updated.decisions,[]);
+});
+
 test("only the guardian can link transformed screenshots across signed reports and follow-ups",async()=>{
   const {env,submit,change,send,ask}=await evidenceCase();
   const marks=Array.from({length:52},(_,i)=>'<rect x="'+(i*41%310)+'" y="'+(i*73%620)+'" width="'+(11+i%38)+'" height="'+(6+i%15)+'" fill="#157892"/>').join("");

@@ -1,0 +1,28 @@
+.ed-panel{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;background:#0a1628;border:1px solid #2f4963;border-radius:13px;padding:18px;margin:18px 0}
+.ed-panel h3#ed-title{margin:0;scroll-margin-top:100px}
+.ed-panel h3:focus-visible{outline:2px solid var(--teal);outline-offset:4px}
+.ed-panel p{font-size:13px;line-height:1.55}
+.ed-panel label,.ed-panel legend{font-size:13px;font-weight:600}
+.ed-panel select,.ed-panel textarea{margin-top:6px;font-size:14px;font-weight:400;resize:vertical}
+.ed-current{display:grid;gap:6px;background:#111f34;padding:12px;border-radius:9px;font-size:13px}
+.ed-current .ad-row>span{min-width:0;flex:1 1 145px}
+.ed-panel fieldset{border:0;min-width:0;padding:0}
+.ed-panel legend{margin-bottom:7px}
+.ed-options{display:flex;gap:7px;flex-wrap:wrap}
+.ed-options label{min-width:0;flex:1 0 auto;text-align:center;display:flex;align-items:center;justify-content:center;gap:6px;cursor:pointer;color:#d2dfef;border:1px solid #324761;border-radius:9px;padding:10px 8px;min-height:44px}
+.ed-options input[type=radio]{width:15px;height:15px;flex:none;accent-color:var(--tone);margin:0}
+.ed-options label:has(:checked),.ed-tag{color:var(--tone);background:var(--tint);border-color:var(--tone)}
+.ed-options label:has(:focus-visible){outline:2px solid var(--teal);outline-offset:3px}
+.ed-options label:has(:disabled){opacity:.7;cursor:default}
+.ed-legitimate{--tone:#69edc3;--tint:#0c3834}
+.ed-suspicious{--tone:#ffce85;--tint:#422f19}
+.ed-duplicate{--tone:#ffadc0;--tint:#472233}
+.ed-none{--tone:#c2d2e6;--tint:#25374e}
+.ed-tag{border-radius:6px;padding:4px 8px;font-size:12px}
+.ed-panel>.ad-primary{justify-self:start}
+.ed-panel details.ed-audit{margin-top:1px;padding:12px 0 0;border-bottom:0}
+.ed-audit summary{color:var(--teal)}
+.ed-audit li small:first-child{margin-bottom:3px}
+.ed-audit>p{margin-top:10px}
+@media(max-width:860px){.ed-panel :is(select,textarea){font-size:16px}}
+@media(max-width:540px){.ed-panel{padding:13px}.ed-panel>.ad-primary{justify-self:stretch}.ed-options label{flex:1 1 125px}}
