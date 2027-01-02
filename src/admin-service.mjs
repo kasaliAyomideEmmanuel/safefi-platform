@@ -1,5 +1,6 @@
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import { imagePositions, compareEvidence, previewPair } from "./visual-review.mjs";
+import { decisionTargets, verdicts } from "./evidence-decisions.mjs";
 import { maxEnvelope, EvidenceError, manifest } from "./evidence.mjs";
 import { validateBundle, commitBundle, evidenceList, readEvidence } from "./evidence-store.mjs";
 import { emailSettings, stopEmail } from "./claim-email.mjs";
@@ -80,7 +81,9 @@ export async function readCase(key,{reports,reviews},full=false) {
   if(!Object.hasOwn(moves,status)) throw Error("Invalid state");
   const {recipient,category,loss,purchaseHash,coverageId}=checked;
   const summary={reference:ref,receivedAt,recipient,category,loss,purchaseHash,coverageId,status,revision:history.length};
-  return full ? {summary,report:checked,history,etag:stored?.etag,bundle:record.bundle} : summary;
+  const decisions=stored?.data.decisions??[];
+  if(!Array.isArray(decisions))throw Error("Invalid evidence history");
+  return full ? {summary,report:checked,history,decisions,etag:stored?.etag,bundle:record.bundle} : summary;
 }
 
 async function download(body,record,env){
@@ -90,7 +93,33 @@ async function download(body,record,env){
   }catch{return fail(503,"Could not verify this file. Try again later.");}
 }
 function detailView(record){
-  return {history:record.history.map(({bundle,...entry})=>entry),attachments:evidenceList(record)};
+  return {history:record.history.map(({bundle,...entry})=>entry),attachments:evidenceList(record),decisions:record.decisions};
+}
+
+// All three writers use the same conditional write. A decision never advances
+// the claim timeline, notification cursor, monitor assignment or file numbers.
+function storeReview(env,key,record,history,decisions=record.decisions){
+  const options=record.etag?{onlyIfMatch:record.etag}:{onlyIfNew:true};
+  return env.reviews.setJSON(key,{history,decisions},options);
+}
+
+async function decideEvidence(body,env,key,record){
+  const {summary,decisions,history}=record;
+  if(body.revision!==summary.revision||body.version!==decisions.length)return conflict();
+  const {target,verdict}=body;
+  if(typeof verdict!=="string"||!Object.hasOwn(verdicts,verdict))return fail(400,"Select an evidence decision.");
+  const reason=cleanText(body.reason);
+  if(!reason)return fail(400,"Give a reason in 10 to 800 characters. Leave out secrets and long hexadecimal values.");
+  const item=decisionTargets({...record,attachments:evidenceList(record)}).find(t=>t.id===target);
+  if(!item)return fail(400,"Select evidence from this report.");
+  const prior=decisions.findLast(d=>d.target===target);
+  if(prior?.verdict===verdict&&prior.reason===reason)return fail(409,"This decision is already recorded.");
+  if(item.file&&!await readEvidence(env.evidence,record,item.file))return fail(409,"File unavailable. Refresh this report.");
+  const entry={target,verdict,reason,previous:prior?.verdict??null,actor:env.admin,
+    at:new Date(env.now*1000).toISOString(),revision:summary.revision,sequence:decisions.length+1};
+  const updated=[...decisions,entry];
+  const saved=await storeReview(env,key,record,history,updated);
+  return saved.modified?reply(200,{decisions:updated}):conflict();
 }
 
 function fresh(found,now){
@@ -156,8 +185,9 @@ async function review(body,env) {
   if(!isHexString(coverageId,32) || coverageId!==coverageId.toLowerCase()) return fail(400,"Invalid receipt.");
   const key=reportKey(coverageId), current=await readCase(key,env,true);
   if(!current) return fail(404,"Report not found.");
-  const {summary,report,history,etag}=current;
+  const {summary,report,history}=current;
   if(action==="guardianFile")return download(body,current,env);
+  if(action==="decideEvidence")return decideEvidence(body,env,key,current);
   if(action==="detail") {
     let analysis=null,payout=null;
     try {
@@ -207,7 +237,7 @@ async function review(body,env) {
   }
   const entry={from,to,note:note.trim(),actor:env.admin,at:new Date(env.now*1000).toISOString(),amount,block,...assignment};
   const updated=[...history,entry];
-  const saved=await env.reviews.setJSON(key,{history:updated},etag?{onlyIfMatch:etag}:{onlyIfNew:true});
+  const saved=await storeReview(env,key,current,updated);
   if(!saved.modified) return conflict();
   return reply(200,{summary:{...summary,status:to,revision:updated.length},report,...detailView({...current,history:updated})});
 }
@@ -290,8 +320,8 @@ async function caseOperation(body,env,user){
     paymentFor(summary,row,found.block);
     const entry={kind:monitor?"return":"response",actor:user.wallet,from:summary.status,to:"review",
       at:new Date(env.now*1000).toISOString(),note,link};
-    const saved=await commitBundle(env,coverageId,body.uploads,extra=>env.reviews.setJSON(key,
-      {history:[...history,files?{...entry,files,...extra}:entry]},{onlyIfMatch:etag}));
+    const saved=await commitBundle(env,coverageId,body.uploads,extra=>storeReview(env,key,record,
+      [...history,files?{...entry,files,...extra}:entry]));
     return saved.modified?reply(200,{saved:true}):conflict();
   }
   if(action==="casePrepare"&&!monitor)return fail(403,"Assigned monitor access required.");
@@ -397,7 +427,7 @@ export async function handleAdmin(request,options) {
       const result=await previewPair(body,env,id=>readCase(reportKey(id),env,true));
       return result?reply(200,result):fail(409,"This image pair is unavailable. Refresh the review queue.");
     }
-    if(["detail","review","guardianFile"].includes(body?.action)) return await review(body,env);
+    if(["detail","review","guardianFile","decideEvidence"].includes(body?.action)) return await review(body,env);
     return fail(400,"Unknown operation.");
   } catch(error) {
     if(error instanceof EvidenceError)return fail(400,error.message);

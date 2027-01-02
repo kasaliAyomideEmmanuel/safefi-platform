@@ -11,6 +11,7 @@ import { pilot } from "./claim-index.mjs";
 import "./AdminDashboard.css";
 import { EvidenceDownloads } from "./ClaimEvidence.jsx";
 import ScreenshotComparison from "./ScreenshotComparison.jsx";
+import EvidenceDecisions from "./EvidenceDecisions.jsx";
 import { useDashboardSession } from "./useDashboardSession.js";
 import PartnerBoard from "./PartnerBoard.jsx";
 
@@ -81,7 +82,7 @@ const reasons={
   burst:["Three or more claims in 24 hours","This recipient submitted several reports in one day. Check for a shared incident or test run."]
 };
 
-function RiskPanel({risk,openCase,stale,rows,item,api,imageNote}){
+function RiskPanel({risk,openCase,stale,rows,item,api,imageNote,assessFile}){
   const [expanded,setExpanded]=useState(false);
   const [selection,setSelection]=useState(null);
   if(!risk || stale)return <div className="ad-risk ad-warn" role="status">Checks unavailable or out of date. Refresh the review queue before relying on the score.</div>;
@@ -127,6 +128,7 @@ function RiskPanel({risk,openCase,stale,rows,item,api,imageNote}){
       <p>Includes paid and closed reports and follow-up files. Visual checks compare PNG, JPEG and WebP images. Large edits, tight crops or sparse images may be missed. Up to three related cases appear per rule.</p>
     </div>}
     {valid&&<ScreenshotComparison api={api} current={item} related={other} pair={selection.pair}
+      onAssess={()=>{assessFile(selection.pair.own);setSelection(null);}}
       exact={selection.kind==="file"} onClose={()=>setSelection(null)}/>}
   </section>;
 }
@@ -289,6 +291,8 @@ export function ReviewBoard({api,exit,expires}) {
   </section>;
 }
 function CasePanel({item,api,update,remember,busy,synced,receipt,offline,paused,risk,openCase,stale,rows,imageNote}) {
+  const [fileRequest,setFileRequest]=useState(null),[deciding,setDeciding]=useState(false);
+  const decisionDraft=useRef(false);
   const [detail,setDetail]=useState(null),[problem,setProblem]=useState(""),[notice,setNotice]=useState("");
   const [note,setNote]=useState(""),[amount,setAmount]=useState(""),[to,setTo]=useState("");
   const [saving,setSaving]=useState(false),[reload,setReload]=useState(0);
@@ -318,7 +322,7 @@ function CasePanel({item,api,update,remember,busy,synced,receipt,offline,paused,
   const reloadCase=()=>{setReload(x=>x+1);setAmount("");};
   async function save(e) {
     e.preventDefault();
-    if(saving || busy || paid || receipt?.payout) return;
+    if(saving || deciding || busy || paid || receipt?.payout) return;
     setSaving(true);setProblem("");setNotice("");
     try {
       const result=await api({action:"review",coverageId:report.coverageId,revision:summary.revision,to,note,amount,question,brief});
@@ -338,12 +342,15 @@ function CasePanel({item,api,update,remember,busy,synced,receipt,offline,paused,
       <div><small>On-chain payment</small><b>{paid?formatUnits(paid.amount,6)+" TestUSDT":!matches||offline?"Unavailable":expired?"Window closed":"Unpaid"}</b></div>
     </div>
     {paid&&<PaymentRecord paid={paid} purchaseHash={report.purchaseHash} exercise={paid.exercise||!!(matches&&exerciseReceipt(receipt))}/>}
-    <RiskPanel risk={risk} imageNote={imageNote} openCase={id=>{
-      if((note||amount||brief||to!==from)&&!window.confirm("Discard this unsaved review and open the related report?"))return;
+    <RiskPanel risk={risk} imageNote={imageNote} assessFile={number=>setFileRequest({number})} openCase={id=>{
+      if((decisionDraft.current||note||amount||brief||to!==from)&&!window.confirm("Discard this unsaved review and open the related report?"))return;
       openCase(id);
     }} stale={stale||summary.revision!==item.revision} rows={rows} item={item} api={api}/>
     <h3>Incident report</h3><p className="ad-note" dir="auto">{report.description}</p>
     <EvidenceDownloads files={detail.attachments} api={api} coverageId={report.coverageId} guardian/>
+    <EvidenceDecisions detail={detail} api={api} fileRequest={fileRequest} draft={decisionDraft}
+      disabled={busy||saving||stale||summary.revision!==item.revision} saving={deciding} setSaving={setDeciding}
+      onSaved={decisions=>setDetail(old=>old&&({...old,decisions}))}/>
     {!paid&&<Findings audit={audit} block={audit?.block}/>}
     {report.evidence && <div className="ad-evidence"><small>External evidence from claimant · unverified</small><a target="_blank" rel="noopener noreferrer nofollow" href={report.evidence}>{report.evidence} ↗</a></div>}
     <details><summary>Purchase &amp; verification</summary>
@@ -378,7 +385,7 @@ function CasePanel({item,api,update,remember,busy,synced,receipt,offline,paused,
       <label>Private reason or note<textarea value={note} onChange={e=>setNote(e.target.value)} minLength={5} maxLength={800} rows={3} required disabled={saving} placeholder="What did you check, and why? Leave out secrets and personal details."/></label>
       {problem && <div className="ad-error" role="alert">{problem} <button type="button" onClick={reloadCase}>Reload case</button></div>}
       {notice && <p role="status" className="ad-green">{notice}</p>}
-      <button type="submit" className="ad-primary" disabled={busy||saving||note.trim().length<5||!!(proposing && (blocked || approvals || !proposed))}>
+      <button type="submit" className="ad-primary" disabled={busy||saving||deciding||note.trim().length<5||!!(proposing && (blocked || approvals || !proposed))}>
         <Icon name="check"/>{saving?"Saving…":from===to?"Save note":"Save review"}</button>
     </form>}
     <h3>Review history</h3>

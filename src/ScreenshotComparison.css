@@ -36,6 +36,9 @@ html:has(.sc-dialog[open]){overflow:hidden}
 .sc-pair:has(.sc-meta){min-height:425px}.sc-stack:has(.sc-meta){min-height:850px}
 .sc-foot{padding:9px 14px;font-size:13px;color:#cbdbee}
 .sc-dialog .sc-hint{font-size:12px;text-align:center;padding:11px 18px;line-height:1.4}
+.sc-actions{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;padding:8px 18px}
+.sc-actions .sc-hint{padding:0;text-align:left;flex:1 1 250px}
+.sc-actions button{color:var(--teal);font-size:13px}
 @media(max-width:740px){
   .sc-dialog{width:100vw;height:100vh;height:100dvh;border:none;border-radius:0}
   .sc-header{padding:12px}.sc-tools{padding:10px;gap:6px}
