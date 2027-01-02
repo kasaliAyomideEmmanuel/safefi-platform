@@ -19,7 +19,7 @@ function features(pixels,w,h){
   return {pixels,field,w,h,x,y};
 }
 
-export async function screenshot(bytes,extension){
+export async function openScreenshot(bytes,extension){
   if(!Object.hasOwn(formats,extension))return null;
   // Keep the native decoder optional for the rest of the dashboard. Bound
   // decompressed pixels as well as the upload limit enforced at intake.
@@ -28,7 +28,13 @@ export async function screenshot(bytes,extension){
   const meta=await source.metadata();
   if(meta.format!==formats[extension] || (meta.pages||1)!==1 ||
      Math.min(meta.width,meta.height)<96 || Math.max(meta.width,meta.height)>8192)return null;
-  const {data,info}=await source.autoOrient().flatten({background:"#fff"}).greyscale()
+  return source.autoOrient().flatten({background:"#fff"});
+}
+
+export async function screenshot(bytes,extension){
+  const source=await openScreenshot(bytes,extension);
+  if(!source)return null;
+  const {data,info}=await source.greyscale()
     .resize(side,side,{fit:"inside"}).raw().toBuffer({resolveWithObject:true});
   if(info.channels!==1||Math.min(info.width,info.height)<56)return null;
   return features(data,info.width,info.height);
